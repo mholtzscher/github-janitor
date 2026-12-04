@@ -8,11 +8,7 @@ repositories:
   - owner: mholtzscher
     name: github-janitor
   - owner: mholtzscher
-    name: today
-  - owner: mholtzscher
     name: kcwater-ha
-  - owner: mholtzscher
-    name: atlas
   - owner: mholtzscher
     name: agent-artifacts
   - owner: mholtzscher
