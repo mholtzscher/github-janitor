@@ -12,7 +12,7 @@ import (
 
 const (
 	DefaultFilename = "github-janitor.yaml"
-	DefaultFileMode = 0644
+	DefaultFileMode = 0o600
 
 	VisibilityPublic  = "public"
 	VisibilityPrivate = "private"
