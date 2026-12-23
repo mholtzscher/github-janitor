@@ -1,0 +1,110 @@
+namespace janitor.run
+
+priv layer Fixtures: janitor.github.Reader {
+    fn repository(repo: janitor.domain.Repo) -> Option<janitor.domain.Snapshot> fails { janitor.domain.Failure } {
+        if repo.name == "missing" { return .None }
+        if repo.name == "denied" { fail .Request(.Repository, .Http(403)) }
+        .Some(janitor.domain.Snapshot { has_pages: repo.name == "pages" || repo.name == "patch" })
+    }
+    fn security(repo: janitor.domain.Repo) -> janitor.domain.Security fails { janitor.domain.Failure } {
+        if repo.name == "read" { fail .Request(.Updates, .Decode) }
+        janitor.domain.Security { alerts: false, updates: false, paused: false }
+    }
+}
+
+priv layer Writes: janitor.github.Writer {
+    fn edit(repo: janitor.domain.Repo, fields: janitor.domain.Desired) fails { janitor.domain.Failure } {
+        assert fields.has_wiki == .Some(true)
+        if repo.name == "patch" { fail .Request(.Edit, .Http(500)) }
+    }
+    fn set(repo: janitor.domain.Repo, toggle: janitor.domain.Toggle) fails { janitor.domain.Failure } {
+        if repo.name != "ok" {
+            if toggle == .Alerts(true) {
+                if repo.name == "second" { return }
+                fail .Request(.Set(toggle), .Http(403))
+            }
+            fail .Request(.Set(toggle), .Transport)
+        }
+    }
+}
+
+priv fn batch() -> janitor.domain.Config {
+    janitor.domain.Config {
+        repositories: [repo(name) for name in ["missing", "denied", "patch", "read", "toggle", "second", "pages", "ok"]],
+        settings: janitor.domain.Settings {
+            fields: janitor.domain.Desired { has_wiki: .Some(true) },
+            security: .Some(.EnableUpdates),
+            pages: .Some(false),
+        },
+    }
+}
+
+priv fn repo(name: str) -> janitor.domain.Repo {
+    janitor.domain.Repo { owner: "org", name: name.clone() }
+}
+
+priv fn planned() -> Vec<janitor.domain.Change> {
+    [.Flag(.HasWiki, false, true), .Alerts(false, true), .Updates(false, true)]
+}
+
+priv fn manual(name: str) -> janitor.domain.Outcome {
+    let changes = planned()
+    changes.push(.Pages(true, false))
+    .Failed(repo(name), .ManualPages, changes)
+}
+
+test "preview has only Reader and continues after read failures" {
+    provide { std.tasks.PoolTasks, Fixtures } {
+        assert preview(batch(), 1) == [
+            .Missing(repo("missing")),
+            .Failed(repo("denied"), .Request(.Repository, .Http(403)), []),
+            manual("patch"),
+            .Failed(repo("read"), .Request(.Updates, .Decode), [.Flag(.HasWiki, false, true)]),
+            .Changed(repo("toggle"), planned()),
+            .Changed(repo("second"), planned()),
+            manual("pages"),
+            .Changed(repo("ok"), planned()),
+        ]
+    }
+}
+
+test "patch stops before Pages, security does not, and later repositories run" {
+    provide { std.tasks.PoolTasks, Fixtures, Writes } {
+        assert apply(batch(), 1) == [
+            .Missing(repo("missing")),
+            .Failed(repo("denied"), .Request(.Repository, .Http(403)), []),
+            .Failed(repo("patch"), .Request(.Edit, .Http(500)), [.Flag(.HasWiki, false, true)]),
+            .Failed(repo("read"), .Request(.Updates, .Decode), [.Flag(.HasWiki, false, true)]),
+            .Failed(repo("toggle"), .Request(.Set(.Alerts(true)), .Http(403)), planned()),
+            .Failed(repo("second"), .Request(.Set(.Updates(true)), .Transport), planned()),
+            manual("pages"),
+            .Changed(repo("ok"), planned()),
+        ]
+    }
+}
+
+test "matching repository fields skip edit" {
+    provide { std.tasks.PoolTasks, Fixtures, Writes } {
+        let config = janitor.domain.Config {
+            repositories: [repo("patch")],
+            settings: janitor.domain.Settings { fields: janitor.domain.Desired { has_wiki: .Some(false) } },
+        }
+        assert apply(config, 1) == [.Unchanged(repo("patch"))]
+    }
+}
+
+test "parallel batches preserve serial outcomes and failure order" {
+    provide { std.tasks.PoolTasks, Fixtures } {
+        assert preview(batch(), 4) == preview(batch(), 1)
+        provide { Writes } {
+            assert apply(batch(), 3) == apply(batch(), 1)
+        }
+    }
+}
+
+test "bounded spans split before case insensitive duplicates" {
+    let repos = [repo("one"), repo("two"), janitor.domain.Repo { owner: "ORG", name: "One" }, repo("three")]
+    assert span_end(repos, 0, 4) == 2
+    assert span_end(repos, 1, 2) == 3
+    assert span_end(repos, 2, 4) == 4
+}

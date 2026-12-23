@@ -1,0 +1,173 @@
+namespace janitor.report
+
+priv fn release() -> str { "0.2.2" } // x-release-please-version
+
+pub fn version() -> str { "github-janitor version ${release()}\n" }
+
+priv fn color(text: str, code: str, no_color: bool) -> str {
+    if no_color { text.clone() } else { "\x1b[${code}m$text\x1b[0m" }
+}
+
+pub fn created(path: str, no_color: bool) -> str {
+    let file = color(path, "32", no_color)
+    let steps = color("Next steps:", "37;1", no_color)
+    "Created example configuration file: $file\n\n$steps\n1. Edit the configuration file to add your repositories\n2. Run 'github-janitor validate' to verify your setup\n3. Run 'github-janitor plan' to preview changes\n4. Run 'github-janitor apply' to apply changes\n"
+}
+
+pub fn validating(no_color: bool) -> str {
+    let text = color("Validating configuration...", "36", no_color)
+    "$text\n"
+}
+
+pub fn configured(count: u64, no_color: bool) -> str {
+    let number = color("$count", "32", no_color)
+    let auth = color("Validating GitHub authentication...", "36", no_color)
+    "Configuration valid: $number repositories configured\n\n$auth\n"
+}
+
+// The original CLI labels both the environment and the explicit flag this way.
+pub fn authenticated(command: janitor.args.Command, login: str, no_color: bool) -> str {
+    let user = color(login, "36", no_color)
+    let source = color("--token flag", "36", no_color)
+    let identity = "$user (token from: $source)"
+    if command == .Validate {
+        let success = color("All validations passed!", "32", no_color)
+        "Authentication valid: authenticated as $identity\n\n$success\n"
+    } else {
+        "Authenticated as: $identity\n\n"
+    }
+}
+
+priv fn failure(error: janitor.domain.RequestError) -> str {
+    match error {
+        .Http(status) => "GitHub request failed: HTTP $status",
+        .Decode => "invalid GitHub JSON response",
+        .Transport => "GitHub transport failed",
+    }
+}
+
+priv fn repository_failure(repo: janitor.domain.Repo, error: janitor.domain.Failure) -> str {
+    let name = "${repo.owner}/${repo.name}"
+    match error {
+        .Request(operation, cause) => {
+            let stage = match operation {
+                .Repository => "failed to get repository $name",
+                .Edit => "failed to update settings: failed to update repository $name",
+                .Alerts => "failed to get dependabot alerts for $name",
+                .Updates => "failed to get dependabot security updates for $name",
+                .Set(.Alerts(on)) => "failed to set dependabot alerts=$on for $name",
+                .Set(.Updates(on)) => "failed to set dependabot security updates=$on for $name",
+            }
+            "$stage: ${failure(cause)}"
+        },
+        .ManualPages => "GitHub Pages must be configured manually (API limitation): visit https://github.com/$name/settings/pages",
+    }
+}
+
+priv fn config_prefix(command: janitor.args.Command) -> str {
+    if command == .Validate { "configuration error: " } else { "failed to load config: " }
+}
+
+pub fn invalid_config(command: janitor.args.Command, issues: Vec<janitor.domain.Issue>) -> str {
+    let out = config_prefix(command)
+    out.push("invalid configuration\n")
+    for issue in issues {
+        let reason = match issue.kind {
+            .Unknown => "unsupported",
+            .Missing => "missing",
+            .Invalid => "invalid",
+            .Duplicate => "duplicate",
+        }
+        out.push("  $reason: ${issue.path}\n")
+    }
+    out
+}
+
+pub fn missing_file(command: janitor.args.Command, path: str) -> str {
+    "${config_prefix(command)}failed to read config file: open $path: no such file or directory\n"
+}
+
+pub fn exists(path: str) -> str { "config file already exists: $path\n" }
+
+pub fn missing_token(command: janitor.args.Command) -> str {
+    let prefix = if command == .Validate { "authentication error" } else { "failed to create GitHub client" }
+    "$prefix: no GitHub token found. Set GITHUB_TOKEN environment variable or use --token\n"
+}
+
+pub fn heading(command: janitor.args.Command, count: u64, no_color: bool) -> str {
+    let apply = command == .Apply
+    let mode = if apply { color("APPLYING", "37;1", no_color) } else { color("DRY-RUN (preview only)", "33", no_color) }
+    let number = color("$count", if apply { "36" } else { "33" }, no_color)
+    "Mode: $mode\nRepositories: $number\n\n"
+}
+
+priv fn line(field: str, before: str, after: str, plan: bool, no_color: bool) -> str {
+    let name = color(field, "36", no_color)
+    let arrow = if before == after { "=" } else { color(if plan { "→ " } else { "→" }, "33", no_color) }
+    "   $name: $before $arrow $after\n"
+}
+
+priv fn change(item: janitor.domain.Change, plan: bool, no_color: bool) -> str {
+    match item {
+        .Flag(key, a, b) => line(key.name(), "$a", "$b", plan, no_color),
+        .Text(key, a, b) => line(key.name(), a, b, plan, no_color),
+        .Topics(a, b) => line("topics", "[${std.text.join(a, " ")}]", "[${std.text.join(b, " ")}]", plan, no_color),
+        .Visibility(a, b) => line("visibility", a.wire(), b.wire(), plan, no_color),
+        .Alerts(a, b) => line("security.dependabot_alerts", "$a", "$b", plan, no_color),
+        .Updates(a, b) => line("security.dependabot_security_updates", "$a", "$b", plan, no_color),
+        .Pages(a, b) => line("github_pages", "$a", "$b", plan, no_color),
+    }
+}
+
+priv fn success(repo: janitor.domain.Repo, no_color: bool) -> str {
+    let tick = color("✓", "32", no_color)
+    "\n$tick ${repo.owner}/${repo.name}\n"
+}
+
+pub fn results(command: janitor.args.Command, outcomes: Vec<janitor.domain.Outcome>, no_color: bool) -> str {
+    let plan = command == .Plan
+    let title = color(if plan { "PLAN RESULTS" } else { "APPLY RESULTS" }, "37;1", no_color)
+    let rule = color("============================================================", "37;1", no_color)
+    let out = "\n$rule\n$title\n$rule\n"
+    for item in outcomes {
+        match item {
+            .Missing(repo) => {
+                out.push(success(repo, no_color))
+                let skipped = color("Skipped: repository does not exist", "33", no_color)
+                out.push("   $skipped\n")
+            },
+            .Unchanged(repo) => out.push(success(repo, no_color)),
+            .Changed(repo, changes) => {
+                out.push(success(repo, no_color))
+                for entry in changes {
+                    out.push(change(entry, plan, no_color))
+                }
+            },
+            .Failed(repo, error, _) => {
+                let cross = color("✗", "31", no_color)
+                let label = color("Error", "31", no_color)
+                out.push("\n$cross ${repo.owner}/${repo.name}\n   $label: ${repository_failure(repo, error)}\n")
+            },
+        }
+    }
+    out.push("\n$rule\n")
+    out
+}
+
+pub fn create_failed(path: str) -> str {
+    "failed to create config file: ${path}\n"
+}
+
+pub fn read_failed(command: janitor.args.Command, path: str) -> str {
+    "${config_prefix(command)}failed to read config file: ${path}\n"
+}
+
+pub fn authentication_failed(error: janitor.domain.RequestError) -> str {
+    "failed to authenticate: ${failure(error)}\n"
+}
+
+pub fn user_failed(error: janitor.domain.RequestError) -> str {
+    "failed to get authenticated user: ${failure(error)}\n"
+}
+
+pub fn output_failed() -> str { "failed to write output" }

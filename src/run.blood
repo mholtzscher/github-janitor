@@ -1,0 +1,82 @@
+namespace janitor.run
+
+priv fn security(repo: janitor.domain.Repo, settings: janitor.domain.Settings, mut changes: Vec<janitor.domain.Change>)
+    -> Vec<janitor.domain.Toggle> needs { janitor.github.Reader } fails { janitor.domain.Failure } {
+    let .Some(goal) = settings.security else { return [] }
+    let old = janitor.github.Reader.security(repo)?
+    let plan = goal.plan(old)
+    changes.append_move(move plan.changes)
+    plan.toggles
+}
+
+priv fn update_security(repo: janitor.domain.Repo, settings: janitor.domain.Settings, mut changes: Vec<janitor.domain.Change>)
+    needs { janitor.github.Reader, janitor.github.Writer } fails { janitor.domain.Failure } {
+    for toggle in security(repo, settings, mut changes)? {
+        janitor.github.Writer.set(repo, toggle)?
+    }
+}
+
+// Pages uses the initial snapshot and takes precedence over security errors.
+priv fn finish(repo: janitor.domain.Repo, settings: janitor.domain.Settings, snapshot: janitor.domain.Snapshot,
+    move changes: Vec<janitor.domain.Change>, move failure: Option<janitor.domain.Failure>) -> janitor.domain.Outcome {
+    if janitor.domain.pages(settings.pages, snapshot) is .Some(change) {
+        changes.push(move change)
+        return .Failed(repo.clone(), .ManualPages, move changes)
+    }
+    if failure is .Some(reason) { return .Failed(repo.clone(), move reason, move changes) }
+    if changes.is_empty() { return .Unchanged(repo.clone()) }
+    .Changed(repo.clone(), move changes)
+}
+
+priv fn preview_one(repo: janitor.domain.Repo, settings: janitor.domain.Settings)
+    -> janitor.domain.Outcome needs { janitor.github.Reader } {
+    let found = janitor.github.Reader.repository(repo) catch { e => return .Failed(repo.clone(), e, []) }
+    let .Some(snapshot) = found else { return .Missing(repo.clone()) }
+    let changes = settings.fields.changes(snapshot)
+    let result = try security(repo, settings, mut changes)
+    finish(repo, settings, snapshot, move changes, result.err())
+}
+
+// Each ordered map joins before the next span starts. A repeated repository
+// therefore observes all writes from its previous occurrence.
+priv fn span_end(repos: [janitor.domain.Repo], start: u64, limit: u64) -> u64 {
+    let seen: Set<str> = Set.new()
+    let end = start + std.num.min(limit, repos.len() - start)
+    for i in start..end {
+        let repo = repos[i]
+        if !seen.insert(std.text.ascii_lower_str("${repo.owner}/${repo.name}")) { return i }
+    }
+    end
+}
+
+priv fn ordered(repos: [janitor.domain.Repo], limit: u64, run: janitor.domain.Repo -> janitor.domain.Outcome from {}) -> Vec<janitor.domain.Outcome> needs { std.tasks.Tasks } {
+    if limit <= 1 { return [run(repo) for repo in repos] }
+    let results: Vec<janitor.domain.Outcome> = Vec.with_capacity(repos.len())
+    let start: u64 = 0
+    while start < repos.len() {
+        let end = span_end(repos, start, limit)
+        results.append_move(std.tasks.par_map(repos[start..end], run))
+        start = end
+    }
+    results
+}
+
+pub fn preview(config: janitor.domain.Config, limit: u64) -> Vec<janitor.domain.Outcome> needs { std.tasks.Tasks, janitor.github.Reader } {
+    ordered(config.repositories, limit) { repo => preview_one(repo, config.settings) }
+}
+
+priv fn apply_one(repo: janitor.domain.Repo, settings: janitor.domain.Settings)
+    -> janitor.domain.Outcome needs { janitor.github.Reader, janitor.github.Writer } {
+    let found = janitor.github.Reader.repository(repo) catch { e => return .Failed(repo.clone(), e, []) }
+    let .Some(snapshot) = found else { return .Missing(repo.clone()) }
+    let changes = settings.fields.changes(snapshot)
+    if !changes.is_empty() {
+        janitor.github.Writer.edit(repo, settings.fields) catch { e => return .Failed(repo.clone(), e, move changes) }
+    }
+    let result = try update_security(repo, settings, mut changes)
+    finish(repo, settings, snapshot, move changes, result.err())
+}
+
+pub fn apply(config: janitor.domain.Config, limit: u64) -> Vec<janitor.domain.Outcome> needs { std.tasks.Tasks, janitor.github.Reader, janitor.github.Writer } {
+    ordered(config.repositories, limit) { repo => apply_one(repo, config.settings) }
+}

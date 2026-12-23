@@ -1,0 +1,121 @@
+namespace janitor.curl
+
+pub struct Credential {
+    priv value: str,
+}
+
+@derive(Copy)
+pub struct Transport {}
+
+pub fn credential(value: str) -> Credential fails { Transport } {
+    if value.trim().is_empty() { fail Transport {} }
+    for c in value.chars() {
+        if c < 32 || (c >= 127 && c <= 159) { fail Transport {} }
+    }
+    Credential { value: value.clone() }
+}
+
+@derive(Copy)
+pub enum Method { Get, Patch, Put, Delete }
+
+pub struct EncodedRequest {
+    method: Method,
+    path: str,
+    body: Option<Vec<u8>> = .None,
+}
+
+pub struct Response {
+    status: u16,
+    body: Vec<u8>,
+}
+
+priv const MAX_BODY: u64 = 8388608
+
+// Curl's double-quoted config syntax is distinct from JSON string syntax.
+priv fn quote(value: str) -> str {
+    value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+}
+
+priv fn config(req: EncodedRequest, auth: Credential) -> str fails { Transport } {
+    if !req.path.starts_with("/") || req.path.starts_with("//") { fail Transport {} }
+    for c in req.path.chars() {
+        if c <= 32 || c >= 127 || c == '?' || c == '#' || c == '\\' || c == '"' { fail Transport {} }
+    }
+    let method = match req.method {
+        .Get => "GET",
+        .Patch => "PATCH",
+        .Put => "PUT",
+        .Delete => "DELETE",
+    }
+    let s = "url = \"https://api.github.com${req.path}\"\nrequest = \"$method\"\n"
+    s.push("globoff\nno-location\nmax-redirs = 0\nproto = \"=https\"\nno-insecure\n")
+    s.push("connect-timeout = 10\nmax-time = 30\nmax-filesize = $MAX_BODY\n")
+    s.push("header = \"Accept: application/vnd.github+json\"\n")
+    s.push("header = \"Authorization: Bearer ${quote(auth.value)}\"\n")
+    if req.body is .Some(bytes) {
+        let json = std.text.from_utf8(bytes) catch { std.Malformed { .. } => { fail Transport {} } }
+        // A leading @ makes curl read a local file instead of sending JSON.
+        if !json.trim().starts_with("{") || json.contains("\0") { fail Transport {} }
+        s.push("header = \"Content-Type: application/json\"\n")
+        s.push("data-binary = \"${quote(json)}\"\n")
+    }
+    s.push("write-out = \"\\n%{http_code}\"\n")
+    s
+}
+
+priv fn decode(move bytes: Vec<u8>) -> Response fails { Transport } {
+    if bytes.len() < 4 || bytes.len() > MAX_BODY + 4 { fail Transport {} }
+    let end = bytes.len() - 4
+    if bytes[end] != 10 { fail Transport {} }
+    let status: u16 = 0
+    for i in end + 1..bytes.len() {
+        let d = bytes[i]
+        if !std.text.is_ascii_digit(d) { fail Transport {} }
+        status = status * 10 + (d - 48).to_u16()
+    }
+    if status < 100 || status > 599 { fail Transport {} }
+    bytes.truncate(end)
+    Response { status, body: move bytes }
+}
+
+priv fn invoke(program: str, input: str, timeout_ns: u64) -> Response needs { std.sys.Process } fails { Transport } {
+    let cmd = std.sys.command(program)
+    cmd.args = ["-q", "--config", "-"]
+    cmd.env = .Some([])
+    cmd.timeout_ns = timeout_ns
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Null,
+        own_group: true, reset_sigpipe: true,
+    }) catch { std.sys.IoError { .. } => { fail Transport {} } }
+    let out = std.bytes.Bytes.new()
+    try {
+        child.write_all(input)?
+        child.close_stdin()
+        while child.read_stdout_some(mut out)? > 0 {
+            if out.len() > MAX_BODY + 4 { fail Transport {} }
+        }
+    } catch {
+        _ => {
+            child.abort()
+            fail Transport {}
+        }
+    }
+    let status = child.wait() catch { std.sys.IoError { .. } => { fail Transport {} } }
+    if status != .Code(0) { fail Transport {} }
+    decode(std.bytes.Bytes.into_vec(move out))?
+}
+
+pub struct Client {
+    priv program: str,
+    priv auth: Credential,
+}
+
+pub fn client(move auth: Credential) -> Client needs { std.sys.Env, std.sys.Fs } fails { Transport } {
+    let .Some(program) = std.sys.which("curl", .BinaryOnly) else { fail Transport {} }
+    if !program.starts_with("/") { fail Transport {} }
+    Client { program: move program, auth: move auth }
+}
+
+pub fn exchange(request: EncodedRequest, client: Client) -> Response needs { std.sys.Process } fails { Transport } {
+    invoke(client.program, config(request, client.auth)?, 35000000000)?
+}

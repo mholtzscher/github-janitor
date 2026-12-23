@@ -1,0 +1,6 @@
+Package {
+    name: "janitor"
+    entry: "janitor.main"
+    deps: [Dep { name: "yaml", source: .Blood }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

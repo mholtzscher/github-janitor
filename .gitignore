@@ -1,15 +1,10 @@
 # Binaries
 /github-janitor
 
-# Go
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-*.test
-*.out
-vendor/
+# Blood
+/.blood/
+/build/
+/janitor
 
 # Local mise overrides
 mise.local.toml

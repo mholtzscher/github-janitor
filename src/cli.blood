@@ -1,0 +1,187 @@
+namespace janitor.args
+
+@derive(Copy, Eq)
+pub enum Command { Init, Validate, Plan, DryRun, Apply }
+
+pub struct Options {
+    pub command: Command,
+    pub concurrency: u64,
+    pub path: str,
+    pub no_color: bool,
+    pub token: Option<str>,
+}
+
+@derive(cli.Command)
+priv struct Flags {
+    /// Disable colored output
+    no_color: cli.Toggle,
+    /// Configuration file (GITHUB_JANITOR_CONFIG or github-janitor.yaml)
+    @cli.Command(short: "c", last_wins: true, value_name: "PATH")
+    config: Option<str>,
+    /// GitHub personal access token (overrides GITHUB_TOKEN)
+    @cli.Command(short: "t", last_wins: true)
+    token: Option<str>,
+    @cli.Command(short: "v", early_exit: true, hidden: true)
+    show_version: bool,
+}
+
+@derive(cli.Value, Eq, Copy)
+priv enum Switch {
+    @cli.Value(name: "true", alias: "1 t T True TRUE")
+    On,
+    @cli.Value(name: "false", alias: "0 f F False FALSE")
+    Off,
+}
+
+@derive(cli.Command, Copy)
+priv struct Batch {
+    /// Maximum concurrent repositories (1-64, default: 4)
+    @cli.Command(value_name: "N")
+    concurrency: Option<u64>,
+}
+
+@derive(cli.Command, Copy)
+priv struct Preview {
+    /// Preview changes without applying them (--dry-run=true or --dry-run=false)
+    dry_run: cli.Toggle,
+}
+
+@derive(cli.Command)
+priv struct Help {
+    @cli.Command(positional: true)
+    command: Option<str>,
+}
+
+pub struct Usage {
+    pub message: str,
+    pub code: u8,
+}
+
+priv fn spec(version: str) -> cli.Spec {
+    let s = cli.root("github-janitor", "Synchronize GitHub repository settings across multiple repos")
+    cli.Command.spec<Flags>(mut s, cli.ROOT_CMD)
+    let apply = cli.sub(mut s, cli.ROOT_CMD, "apply", "Apply settings to all configured repositories")
+    cli.Command.spec<Preview>(mut s, apply)
+    cli.Command.spec<Batch>(mut s, apply)
+    let plan = cli.sub(mut s, cli.ROOT_CMD, "plan", "Preview changes without applying them")
+    cli.Command.spec<Batch>(mut s, plan)
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "validate", "Validate configuration and authentication")
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "init", "Generate an example configuration file")
+    let help = cli.sub_aliased(mut s, cli.ROOT_CMD, "help", ["h"], "Print help for a command")
+    cli.Command.spec<Help>(mut s, help)
+    cli.with_version(move s, version)
+}
+
+priv fn refused(s: cli.Spec, cmd: cli.CmdId, move message: str) -> Usage {
+    let err = cli.ParseError.Custom { cmd, message }
+    Usage { message: cli.render_error(s, err, s.error_style), code: 2 }
+}
+
+priv fn help(s: cli.Spec, cmd: cli.CmdId) -> Usage {
+    Usage { message: cli.help(s, cmd, .Long), code: 0 }
+}
+
+// Native diagnostics may quote any input, even an unknown flag or a positional.
+priv fn outcome(version: str, kind: cli.UsageKind, move message: str, code: u8) -> Usage {
+    let .Error { err } = kind else { return Usage { message, code } }
+    let s = spec(version)
+    let reason = match err {
+        .MissingSubcommand { .. } => return help(s, cli.ROOT_CMD),
+        .UnknownFlag { .. } => "unrecognized option",
+        .UnknownSubcommand { .. } => "unrecognized command",
+        .MissingValue { .. } => "missing option value",
+        .UnexpectedArgument { .. } => "unexpected argument",
+        .Duplicate { .. } => "duplicate option",
+        _ => "invalid arguments",
+    }
+    refused(s, err.cmd(), reason)
+}
+
+priv fn decode(m: cli.Matches, move config_env: Option<str>) -> Options fails { cli.Usage, Usage } {
+    let cmd = cli.chosen(m, cli.ROOT_CMD)
+    let flags = cli.Command.decode<Flags>(m, cli.ROOT_CMD)?
+    if flags.show_version { fail Usage { message: m.spec.version.clone(), code: 0 } }
+    let command: Command = match m.spec.command_name(cmd) {
+        "init" => .Init,
+        "validate" => .Validate,
+        "plan" => .Plan,
+        "apply" => {
+            let opts = cli.Command.decode<Preview>(m, cmd)?
+            if opts.dry_run.on { .DryRun } else { .Apply }
+        },
+        "help" => {
+            let topic = cli.Command.decode<Help>(m, cmd)?
+            let .Some(name) = topic.command else { fail help(m.spec, cli.ROOT_CMD) }
+            let .Some(child) = m.spec.find_child(cli.ROOT_CMD, name) else {
+                fail refused(m.spec, cmd, "unrecognized command")
+            }
+            fail help(m.spec, child)
+        },
+        _ => fail help(m.spec, cli.ROOT_CMD),
+    }
+    let concurrency = match command {
+        .Plan | .Apply | .DryRun => cli.Command.decode<Batch>(m, cmd)?.concurrency ?? 4,
+        _ => 4,
+    }
+    if concurrency < 1 || concurrency > 64 {
+        fail refused(m.spec, cmd, "--concurrency must be between 1 and 64")
+    }
+    let path = flags.config ?? (config_env ?? "github-janitor.yaml")
+    Options { command, concurrency, path, no_color: flags.no_color.on, token: flags.token }
+}
+
+// Keep one word per argument so Hit.arg_no identifies the original word.
+// Leave errors to cli.matches so terminal flags take precedence over later mistakes.
+priv fn normalize(arg: str) -> str {
+    let end = arg.find("=") ?? arg.len()
+    let suffix = arg[end..arg.len()]
+    match arg[0..end] {
+        "-config" | "-c" | "--c" => "--config$suffix",
+        "-token" | "-t" | "--t" => "--token$suffix",
+        "-dry-run" | "--dry-run" | "-no-color" | "--no-color" => {
+            let flag = if arg[0..end].ends_with("dry-run") { "--dry-run" } else { "--no-color" }
+            if suffix.is_empty() { return flag }
+            let value = Switch.parse(arg[end + 1..arg.len()].clone()) catch {
+                cli.ValueError { .. } => return "--invalid"
+            }
+            if value == .On { flag } else { "$flag=false" }
+        },
+        _ if arg == "-v" || arg == "--v" || arg == "-version" => "--version",
+        _ if arg == "-help" || arg == "--h" => "--help",
+        _ if arg.starts_with("-c") || arg.starts_with("-t") => "--invalid",
+        _ => arg.clone(),
+    }
+}
+
+pub fn parse(args: Vec<str>, move config_env: Option<str>, version: str) -> Options fails { Usage } {
+    let s = spec(version)
+    let words: Vec<str> = []
+    for arg in args {
+        if words.len() + 1 == args.len() && (arg == "help" || arg == "h") {
+            words.push("--help")
+        } else {
+            words.push(normalize(arg))
+        }
+    }
+    let m = cli.matches(move s, words) catch { cli.Usage { message, code, kind, .. } =>
+        fail outcome(version, kind, move message, code)
+    }
+    // Toggle normally allows repeats. Check every hit, including values
+    // that swallowed a safety flag before a later option overrode them.
+    let seen_preview = false
+    for hit in m.hits {
+        if m.spec.field(hit.arg) == "dry_run" {
+            if seen_preview { fail refused(m.spec, cli.chosen(m, cli.ROOT_CMD), "duplicate option") }
+            seen_preview = true
+        }
+        // arg_no points to the value word. Only separate operands equal that entire word.
+        if hit.text is .Some(text) && hit.arg_no > 0 && words[hit.arg_no - 1] == text
+            && (text.starts_with("-") || text == "help" || text == "h") {
+            fail refused(m.spec, cli.chosen(m, cli.ROOT_CMD), "ambiguous option value")
+        }
+    }
+    decode(m, move config_env) catch { cli.Usage { message, code, kind, .. } =>
+        fail outcome(version, kind, move message, code),
+        _ => ?
+    }
+}

@@ -1,0 +1,248 @@
+namespace janitor.domain
+
+// Uppercase enables, lowercase disables. Recompute the remaining obligations
+// after each acknowledgement, independently of the planner's original queue.
+@derive(Eq, Hash)
+priv struct State {
+    pub started: bool = false,
+    pub alerts: bool = false,
+    pub updates: bool = false,
+    pub want_alerts: bool = false,
+    pub want_updates: bool = false,
+    pub pending: str = "",
+    pub failed: bool = false,
+}
+
+@derive(Copy)
+priv enum Action { Start(u64), Ack, Fail }
+
+@derive(Copy)
+priv struct Protocol {}
+
+priv fn optional(n: u64) -> Option<bool> {
+    if n == 0 { .None } else { .Some(n == 2) }
+}
+
+@derive(Copy)
+priv struct RawGoal {
+    alerts: Option<bool>,
+    updates: Option<bool>,
+}
+
+priv fn goal(n: u64) -> RawGoal {
+    RawGoal { alerts: optional(n % 3), updates: optional(n / 3 % 3) }
+}
+
+priv fn initial(n: u64) -> State {
+    let g = goal(n)
+    let a = n / 9 % 2 == 1
+    let u = n / 18 % 2 == 1
+    State { started: true, alerts: a, updates: u, want_alerts: g.alerts ?? a, want_updates: g.updates ?? u }
+}
+
+priv fn remaining(s: State) -> str {
+    let a = if s.alerts == s.want_alerts { "" } else if s.want_alerts { "A" } else { "a" }
+    if s.updates == s.want_updates { a } else if s.want_updates { "${a}U" } else { "u$a" }
+}
+
+impl verify.Model<State, Action> for Protocol {
+    fn init(_m: Self, mut out: Vec<State>) {
+        out.push(State {})
+    }
+
+    fn actions(_m: Self, s: State, mut out: Vec<Action>) {
+        if !s.started {
+            for n in 0..72 {
+                out.push(.Start(n))
+            }
+        } else if !s.pending.is_empty() {
+            out.push(.Ack)
+            out.push(.Fail)
+        }
+    }
+
+    fn step(_m: Self, s: State, a: Action) -> Option<State> {
+        if a is .Start(n) {
+            if s.started || n >= 72 { return .None }
+            let raw = goal(n)
+            if raw.updates == .Some(true) && raw.alerts != .Some(true) { return .None }
+            let next = initial(n)
+            next.pending = remaining(next)
+            return .Some(next)
+        }
+        if s.pending.is_empty() { return .None }
+        let next = s.clone()
+        if a is .Fail {
+            next.failed = true
+            next.pending = ""
+        } else {
+            if s.updates && !s.want_updates {
+                next.updates = false
+            } else if s.alerts != s.want_alerts {
+                next.alerts = s.want_alerts
+            } else {
+                next.updates = true
+            }
+            next.pending = remaining(next)
+        }
+        .Some(next)
+    }
+}
+
+impl verify.Named<Action> for Protocol {
+    fn action_name(_m: Self, a: Action) -> str {
+        match a { .Start(n) => "plan $n", .Ack => "ack", .Fail => "fail" }
+    }
+}
+
+impl verify.Temporal<State, Action, bool, bool> for Protocol {
+    fn holds(_m: Self, _p: bool, s: State) -> bool {
+        s.started && s.pending.is_empty() && (s.failed || (s.alerts == s.want_alerts && s.updates == s.want_updates))
+    }
+
+    fn properties(_m: Self, mut props: Vec<verify.Property<bool>>, mut _fair: Vec<verify.Fairness<bool>>) {
+        props.push(.Eventually { pred: true })
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Fault { Clean, Reverse, Swallow }
+
+// Only security planning is exercised here. This adapter simulates acknowledgements
+// and failures; batch_tests checks the runner's actual write and stop behavior.
+priv struct Planner {
+    pub state: State = State {},
+    pub queue: Vec<Toggle> = [],
+    pub fault: Fault = .Clean,
+}
+
+impl verify.Sut<State, Action> for Planner {
+    fn reset(mut sut: Self) {
+        sut.state = State {}
+        sut.queue.clear()
+    }
+
+    fn apply(mut sut: Self, a: Action) fails { verify.Refused } {
+        if a is .Start(n) {
+            let raw = goal(n)
+            let .Some(target) = SecurityGoal.from_options(raw.alerts, raw.updates) else { fail verify.Refused {} }
+            sut.state = initial(n)
+            let old = Security { alerts: sut.state.alerts, updates: sut.state.updates, paused: n >= 36 }
+            let plan = target.plan(old)
+            for i in 0..plan.toggles.len() {
+                let j = if sut.fault == .Reverse { i } else { plan.toggles.len() - 1 - i }
+                sut.queue.push(plan.toggles[j])
+            }
+            return
+        }
+        if a is .Fail {
+            sut.state.failed = sut.fault != .Swallow
+            sut.queue.clear()
+            return
+        }
+        let write = sut.queue.pop() catch { NotFound { .. } => fail verify.Refused {} }
+        match write {
+            .Alerts(v) => sut.state.alerts = v,
+            .Updates(v) => sut.state.updates = v,
+        }
+    }
+
+    fn observe(sut: Self) -> State {
+        let s = sut.state.clone()
+        for i in 0..sut.queue.len() {
+            let tag = match sut.queue[sut.queue.len() - i - 1] {
+                .Alerts(v) => if v { "A" } else { "a" },
+                .Updates(v) => if v { "U" } else { "u" },
+            }
+            s.pending.push(tag)
+        }
+        s
+    }
+}
+
+test "security plans conform and terminate under bounded simulated responses" {
+    let spec = verify.spec<Protocol, State, Action>(Protocol {})
+    let graph = spec.try_explore(max_states: .Some(128), max_depth: .Some(4))
+    graph.verdict.assert_proved()
+    spec.try_liveness(graph.space, verify.LivenessOptions {}).assert_proved()
+    let planner = Planner {}
+    spec.try_conform(graph.space, mut planner, verify.ConformOptions {}).assert_proved()
+    for fault in [Fault.Reverse, Fault.Swallow] {
+        let mutant = Planner { fault }
+        let result = spec.try_conform(graph.space, mut mutant, verify.ConformOptions {})
+        let name = if fault == .Reverse { "reordered toggles" } else { "swallowed failure" }
+        assert verify.breaks(name, result, kind: .Some(.ConformDrift)) is .Caught { .. }
+    }
+}
+
+// Pinned projections: omission, explicit false, equal true, and an equal
+// field retained in the patch because another field changed.
+priv fn projected(n: u64, invert: bool) -> str {
+    let fields = ["{}", "{has_wiki: false}", "{has_wiki: true}", "{has_wiki: true, archived: true}", "{has_wiki: 'false'}"]
+    let input = "repositories: [{owner: org, name: repo}]\nsettings: ${fields[n]}"
+    let .Ok(c) = (try janitor.config.decode(input)) else { return "invalid" }
+    let desired = c.settings.fields
+    if invert && desired.has_wiki == .Some(false) {
+        desired.has_wiki = .Some(true)
+    }
+    let old = Snapshot { fields: Observed { has_wiki: true } }
+    let changes = desired.changes(old)
+    if changes.is_empty() { return "noop" }
+    if (desired == Desired { has_wiki: .Some(false) }) && changes == [.Flag(.HasWiki, true, false)] {
+        return "disable wiki"
+    }
+    if (desired == Desired { has_wiki: .Some(true), archived: .Some(true) }) && changes == [.Flag(.Archived, false, true)] {
+        return "archive and retain wiki"
+    }
+    "unexpected"
+}
+
+priv fn pinned(n: u64) -> str {
+    let cases = ["noop", "disable wiki", "noop", "archive and retain wiki", "invalid"]
+    cases[n].clone()
+}
+
+test "decoded repository goals and changes match pinned cases" (seed: u64) {
+    let result = verify.check_compare<u64, str>(
+        verify.TrialOptions { seed, trials: 16 },
+        |mut t| t.draw<u64>() % 5,
+        |n| projected(n, false),
+        |n| pinned(n),
+    )
+    result.assert_ok()
+    assert result is .Sampled { .. }
+}
+
+test "false inversion breaks the repository oracle" {
+    for n in 0..5 {
+        assert projected(n, false) == pinned(n)
+    }
+    let result = verify.check_compare<u64, str>(
+        verify.TrialOptions { trials: 1 },
+        |mut _t| 1,
+        |n| projected(n, true),
+        |n| pinned(n),
+    )
+    assert verify.breaks("inverted false", result, kind: .Some(.DiffDiverge)) is .Caught { .. }
+}
+
+@tag("vm")
+test "security response tape" (seed: u64, mut t: std.Tape) {
+    let model = Protocol {}
+    let planner = Planner {}
+    let action = Action.Start(t.draw<u64>() % 72)
+    let state = State {}
+    for _ in 0..3 {
+        let .Some(next) = verify.Model.step(model, state, action) else {
+            assert action is .Start(_)
+            assert (try verify.Sut.apply(mut planner, action)) is .Err(_)
+            return
+        }
+        verify.Sut.apply(mut planner, action) catch { verify.Refused { .. } => { assert false; return } }
+        assert verify.Sut.observe(planner) == next
+        if next.pending.is_empty() { return }
+        state = next
+        action = if t.draw<bool>() { .Ack } else { .Fail }
+    }
+    assert false
+}

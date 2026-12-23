@@ -1,0 +1,2401 @@
+{
+  "cases": [
+    {
+      "args": [
+        "--help"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {},
+      "http": [],
+      "id": "help",
+      "sha256": {},
+      "status": 0,
+      "stderr": "",
+      "stdout": "NAME:\n   github-janitor - Synchronize GitHub repository settings across multiple repos\n\nUSAGE:\n   github-janitor [global options] [command [command options]]\n\nVERSION:\n   0.2.2\n\nCOMMANDS:\n   apply     Apply settings to all configured repositories\n   plan      Preview what changes would be made (dry-run mode)\n   validate  Validate configuration file and authentication\n   init      Generate an example configuration file\n   help, h   Shows a list of commands or help for one command\n\nGLOBAL OPTIONS:\n   --no-color                  Disable colored output\n   --config string, -c string  Path to configuration file (default: \"github-janitor.yaml\") [$GITHUB_JANITOR_CONFIG]\n   --token string, -t string   GitHub personal access token (overrides auto-detection) [$GITHUB_TOKEN]\n   --help, -h                  show help\n   --version, -v               print the version\n"
+    },
+    {
+      "args": [],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {},
+      "http": [],
+      "id": "bare",
+      "sha256": {},
+      "status": 0,
+      "stderr": "",
+      "stdout": "NAME:\n   github-janitor - Synchronize GitHub repository settings across multiple repos\n\nUSAGE:\n   github-janitor [global options] [command [command options]]\n\nVERSION:\n   0.2.2\n\nCOMMANDS:\n   apply     Apply settings to all configured repositories\n   plan      Preview what changes would be made (dry-run mode)\n   validate  Validate configuration file and authentication\n   init      Generate an example configuration file\n   help, h   Shows a list of commands or help for one command\n\nGLOBAL OPTIONS:\n   --no-color                  Disable colored output\n   --config string, -c string  Path to configuration file (default: \"github-janitor.yaml\") [$GITHUB_JANITOR_CONFIG]\n   --token string, -t string   GitHub personal access token (overrides auto-detection) [$GITHUB_TOKEN]\n   --help, -h                  show help\n   --version, -v               print the version\n"
+    },
+    {
+      "args": [
+        "--version"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {},
+      "http": [],
+      "id": "version",
+      "sha256": {},
+      "status": 0,
+      "stderr": "",
+      "stdout": "github-janitor version 0.2.2\n"
+    },
+    {
+      "args": [
+        "apply",
+        "--help"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {},
+      "http": [],
+      "id": "apply-help",
+      "sha256": {},
+      "status": 0,
+      "stderr": "",
+      "stdout": "NAME:\n   github-janitor apply - Apply settings to all configured repositories\n\nUSAGE:\n   github-janitor apply [options]\n\nOPTIONS:\n   --dry-run   Preview changes without applying them\n   --help, -h  show help\n\nGLOBAL OPTIONS:\n   --no-color                  Disable colored output\n   --config string, -c string  Path to configuration file (default: \"github-janitor.yaml\") [$GITHUB_JANITOR_CONFIG]\n   --token string, -t string   GitHub personal access token (overrides auto-detection) [$GITHUB_TOKEN]\n"
+    },
+    {
+      "args": [
+        "--unknown"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {},
+      "http": [],
+      "id": "unknown",
+      "sha256": {},
+      "status": 1,
+      "stderr": "Incorrect Usage: flag provided but not defined: -unknown\n\nflag provided but not defined: -unknown\n",
+      "stdout": "NAME:\n   github-janitor - Synchronize GitHub repository settings across multiple repos\n\nUSAGE:\n   github-janitor [global options] [command [command options]]\n\nVERSION:\n   0.2.2\n\nCOMMANDS:\n   apply     Apply settings to all configured repositories\n   plan      Preview what changes would be made (dry-run mode)\n   validate  Validate configuration file and authentication\n   init      Generate an example configuration file\n   help, h   Shows a list of commands or help for one command\n\nGLOBAL OPTIONS:\n   --no-color                  Disable colored output\n   --config string, -c string  Path to configuration file (default: \"github-janitor.yaml\") [$GITHUB_JANITOR_CONFIG]\n   --token string, -t string   GitHub personal access token (overrides auto-detection) [$GITHUB_TOKEN]\n   --help, -h                  show help\n   --version, -v               print the version\n"
+    },
+    {
+      "args": [
+        "plan"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {},
+      "http": [],
+      "id": "missing-file",
+      "sha256": {},
+      "status": 1,
+      "stderr": "failed to load config: failed to read config file: open github-janitor.yaml: no such file or directory\n",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "init"
+      ],
+      "created": {
+        "github-janitor.yaml": "repositories:\n  - owner: mholtzscher\n    name: repo1\n  - owner: mholtzscher\n    name: repo2\n\nsettings:\n  # Merge methods\n  allow_merge_commit: false\n  allow_squash_merge: true\n  allow_rebase_merge: true\n  delete_branch_on_merge: true\n\n  # Merge commit messages (GitHub API values)\n  squash_merge_commit_title: PR_TITLE\n  squash_merge_commit_message: PR_BODY\n  merge_commit_title: PR_TITLE\n  merge_commit_message: PR_BODY\n\n  # Repository visibility\n  visibility: public\n\n  # Repository features\n  has_issues: true\n  has_projects: false\n  has_wiki: false\n  has_discussions: true\n  archived: false\n\n  # Additional settings\n  allow_update_branch: true\n  web_commit_signoff_required: false\n  allow_forking: true\n\n  # Repository metadata\n  description: \"A brief description of the repository\"\n  homepage: \"https://example.com\"\n  topics: [\"go\", \"cli\", \"automation\"]\n\n  # Repository settings\n  default_branch: \"main\"\n  allow_auto_merge: false\n\n  # GitHub Pages (note: enabling requires manual configuration)\n  github_pages:\n    enabled: false\n\n  # Branch protection (applied to all repos)\n  branch_protection:\n    enabled: true\n    pattern: \"main\"\n    required_reviews: 1\n    require_status_checks: true\n    status_check_contexts: [\"ci/test\"]\n    dismiss_stale_reviews: true\n    # Enhanced protection settings\n    require_code_owner_reviews: false\n    require_branches_up_to_date: true\n    include_admins: false\n    require_linear_history: false\n    require_signed_commits: false\n    require_conversation_resolution: true\n    allow_force_pushes: false\n    allow_deletions: false\n\n  # GitHub Actions secrets (applied to all repos)\n  # Values are resolved at runtime - never stored in config\n  actions_secrets:\n    # From environment variable\n    # - name: NPM_TOKEN\n    #   env: NPM_TOKEN\n    # From command (e.g., 1Password CLI)\n    # - name: AWS_ACCESS_KEY_ID\n    #   command: [\"op\", \"read\", \"op://vault/item/access_key_id\"]\n\n  # Security tooling (applied to all repos)\n  # security:\n  #   dependabot_alerts: true\n  #   dependabot_security_updates: true\n"
+      },
+      "difference": "example",
+      "env": {},
+      "files": {},
+      "http": [],
+      "id": "init",
+      "sha256": {
+        "github-janitor.yaml": "2697a3e4e07d5d1b44ae5dfb904c5c4100775766772d7ad4af3281af311c4e3b"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Created example configuration file: github-janitor.yaml\n\nNext steps:\n1. Edit the configuration file to add your repositories\n2. Run 'github-janitor validate' to verify your setup\n3. Run 'github-janitor plan' to preview changes\n4. Run 'github-janitor apply' to apply changes\n"
+    },
+    {
+      "args": [
+        "init"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {
+        "github-janitor.yaml": "preserve\n"
+      },
+      "http": [],
+      "id": "exists",
+      "sha256": {
+        "github-janitor.yaml": "301cd2869d2924f75e591bf982a3da45fdac17b62d490b3e2879c75008d646ef"
+      },
+      "status": 1,
+      "stderr": "config file already exists: github-janitor.yaml\n",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": "credentials",
+      "env": {},
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {}\n"
+      },
+      "http": [],
+      "id": "missing-token",
+      "sha256": {
+        "github-janitor.yaml": "a14eb458ddeebcbe05ae32d52f542030ded585c40ff03253ed3703c3859c8da6"
+      },
+      "status": 1,
+      "stderr": "failed to create GitHub client: no GitHub token found. Set GITHUB_TOKEN environment variable or authenticate with 'gh auth login'\n",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "validate"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {
+        "github-janitor.yaml": "repositories: ["
+      },
+      "http": [],
+      "id": "syntax",
+      "sha256": {
+        "github-janitor.yaml": "e344bfb604545bb1ef2e592d51c449c4806d6bde8e47c36dd1a191cd7915bbad"
+      },
+      "status": 1,
+      "stderr": "configuration error: failed to parse config file: yaml: line 1: did not find expected node content\n",
+      "stdout": "Validating configuration...\n"
+    },
+    {
+      "args": [
+        "validate"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {has_wiki: true, has_wiki: false}\n"
+      },
+      "http": [],
+      "id": "duplicate",
+      "sha256": {
+        "github-janitor.yaml": "a2f8c8432a5a05acf8d96b7c13658a0859ebdcab10c8a7567521b3759a9f14ee"
+      },
+      "status": 1,
+      "stderr": "configuration error: failed to parse config file: yaml: unmarshal errors:\n  line 3: mapping key \"has_wiki\" already defined at line 3\n",
+      "stdout": "Validating configuration...\n"
+    },
+    {
+      "args": [
+        "validate"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {has_wiki: [false]}\n"
+      },
+      "http": [],
+      "id": "wrong-type",
+      "sha256": {
+        "github-janitor.yaml": "6ffa7af500e8772e47dd9c83e93321a519b49dcaa494b9b0ea575f62b7cb8085"
+      },
+      "status": 1,
+      "stderr": "configuration error: failed to parse config file: yaml: unmarshal errors:\n  line 3: cannot unmarshal !!seq into bool\n",
+      "stdout": "Validating configuration...\n"
+    },
+    {
+      "args": [
+        "validate"
+      ],
+      "created": {},
+      "difference": "unsupported",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {actions_secrets: [], branch_protection: null, extra: true}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "unsupported",
+      "sha256": {
+        "github-janitor.yaml": "f775f3d467befd648066a69242652f9b766dc823658180c386cc170721d017ee"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Validating configuration...\nConfiguration valid: 1 repositories configured\n\nValidating GitHub authentication...\nAuthentication valid: authenticated as fixture-user (token from: --token flag)\n\nAll validations passed!\n"
+    },
+    {
+      "args": [
+        "validate"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {},
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_security_updates: true}}\n"
+      },
+      "http": [],
+      "id": "dependency",
+      "sha256": {
+        "github-janitor.yaml": "3026f175af8e15e795e55e499409cd409c278f6fc9dca3b0ccdca256a13a0771"
+      },
+      "status": 1,
+      "stderr": "configuration error: security: dependabot_alerts must be true when dependabot_security_updates is true\n",
+      "stdout": "Validating configuration...\n"
+    },
+    {
+      "args": [
+        "validate"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_JANITOR_CONFIG": "env.yml",
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "env.yml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "env",
+      "sha256": {
+        "env.yml": "a14eb458ddeebcbe05ae32d52f542030ded585c40ff03253ed3703c3859c8da6"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Validating configuration...\nConfiguration valid: 1 repositories configured\n\nValidating GitHub authentication...\nAuthentication valid: authenticated as fixture-user (token from: --token flag)\n\nAll validations passed!\n"
+    },
+    {
+      "args": [
+        "--no-color",
+        "-c",
+        "selected.yml",
+        "-t",
+        "dummy-selected",
+        "validate"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_JANITOR_CONFIG": "absent",
+        "GITHUB_TOKEN": "dummy-shadowed"
+      },
+      "files": {
+        "selected.yml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "flags",
+      "sha256": {
+        "selected.yml": "a14eb458ddeebcbe05ae32d52f542030ded585c40ff03253ed3703c3859c8da6"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Validating configuration...\nConfiguration valid: 1 repositories configured\n\nValidating GitHub authentication...\nAuthentication valid: authenticated as fixture-user (token from: --token flag)\n\nAll validations passed!\n"
+    },
+    {
+      "args": [
+        "--token",
+        "dummy-selected",
+        "apply"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {},
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 401
+          }
+        }
+      ],
+      "id": "auth",
+      "sha256": {
+        "github-janitor.yaml": "a14eb458ddeebcbe05ae32d52f542030ded585c40ff03253ed3703c3859c8da6"
+      },
+      "status": 1,
+      "stderr": "failed to authenticate: GET https://api.github.com/user: 401 fixture failure []\n",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "plan"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 503
+          }
+        }
+      ],
+      "id": "login",
+      "sha256": {
+        "github-janitor.yaml": "a14eb458ddeebcbe05ae32d52f542030ded585c40ff03253ed3703c3859c8da6"
+      },
+      "status": 1,
+      "stderr": "failed to get authenticated user: GET https://api.github.com/user: 503 fixture failure []\n",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "plan"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: true, delete_branch_on_merge: true, squash_merge_commit_title: PR_TITLE, squash_merge_commit_message: PR_BODY, merge_commit_title: PR_TITLE, merge_commit_message: BLANK, visibility: private, has_issues: true, has_projects: true, has_wiki: true, has_discussions: true, archived: false, allow_update_branch: true, web_commit_signoff_required: true, allow_forking: true, description: 'a \"quote\" ☃', homepage: 'https://example.invalid', topics: [one, two], default_branch: trunk, allow_auto_merge: true, security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{\"allow_merge_commit\":true,\"topics\":[\"one\",\"two\"]}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"paused\":true,\"enabled\":false}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "plan",
+      "sha256": {
+        "github-janitor.yaml": "5ee37ffe36b4227d4630328681fb3b3d38a0229aef74c54c56a77043c3025e73"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: DRY-RUN (preview only)\nRepositories: 1\n\n\n============================================================\nPLAN RESULTS\n============================================================\n\n✓ fixture/one\n   allow_merge_commit: true →  false\n   allow_squash_merge: false →  true\n   allow_rebase_merge: false →  true\n   delete_branch_on_merge: false →  true\n   has_issues: false →  true\n   has_projects: false →  true\n   has_wiki: false →  true\n   has_discussions: false →  true\n   allow_update_branch: false →  true\n   web_commit_signoff_required: false →  true\n   allow_forking: false →  true\n   squash_merge_commit_title:  →  PR_TITLE\n   squash_merge_commit_message:  →  PR_BODY\n   merge_commit_title:  →  PR_TITLE\n   merge_commit_message:  →  BLANK\n   description:  →  a \"quote\" ☃\n   homepage:  →  https://example.invalid\n   topics: [] →  [one two]\n   default_branch:  →  trunk\n   allow_auto_merge: false →  true\n   visibility: public →  private\n   security.dependabot_alerts: false →  true\n   security.dependabot_security_updates: false →  true\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply",
+        "--dry-run"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: true, delete_branch_on_merge: true, squash_merge_commit_title: PR_TITLE, squash_merge_commit_message: PR_BODY, merge_commit_title: PR_TITLE, merge_commit_message: BLANK, visibility: private, has_issues: true, has_projects: true, has_wiki: true, has_discussions: true, archived: false, allow_update_branch: true, web_commit_signoff_required: true, allow_forking: true, description: 'a \"quote\" ☃', homepage: 'https://example.invalid', topics: [one, two], default_branch: trunk, allow_auto_merge: true, security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{\"allow_merge_commit\":true,\"topics\":[\"one\",\"two\"]}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"paused\":true,\"enabled\":false}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "dry",
+      "sha256": {
+        "github-janitor.yaml": "5ee37ffe36b4227d4630328681fb3b3d38a0229aef74c54c56a77043c3025e73"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: DRY-RUN (preview only)\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   allow_merge_commit: true → false\n   allow_squash_merge: false → true\n   allow_rebase_merge: false → true\n   delete_branch_on_merge: false → true\n   has_issues: false → true\n   has_projects: false → true\n   has_wiki: false → true\n   has_discussions: false → true\n   allow_update_branch: false → true\n   web_commit_signoff_required: false → true\n   allow_forking: false → true\n   squash_merge_commit_title:  → PR_TITLE\n   squash_merge_commit_message:  → PR_BODY\n   merge_commit_title:  → PR_TITLE\n   merge_commit_message:  → BLANK\n   description:  → a \"quote\" ☃\n   homepage:  → https://example.invalid\n   topics: [] → [one two]\n   default_branch:  → trunk\n   allow_auto_merge: false → true\n   visibility: public → private\n   security.dependabot_alerts: false → true\n   security.dependabot_security_updates: false → true\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: true, delete_branch_on_merge: true, squash_merge_commit_title: PR_TITLE, squash_merge_commit_message: PR_BODY, merge_commit_title: PR_TITLE, merge_commit_message: BLANK, visibility: private, has_issues: true, has_projects: true, has_wiki: true, has_discussions: true, archived: false, allow_update_branch: true, web_commit_signoff_required: true, allow_forking: true, description: 'a \"quote\" ☃', homepage: 'https://example.invalid', topics: [one, two], default_branch: trunk, allow_auto_merge: true, security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{\"allow_merge_commit\":true,\"topics\":[\"one\",\"two\"]}",
+            "status": 200
+          }
+        },
+        {
+          "body": {
+            "allow_auto_merge": true,
+            "allow_forking": true,
+            "allow_merge_commit": false,
+            "allow_rebase_merge": true,
+            "allow_squash_merge": true,
+            "allow_update_branch": true,
+            "archived": false,
+            "default_branch": "trunk",
+            "delete_branch_on_merge": true,
+            "description": "a \"quote\" ☃",
+            "has_discussions": true,
+            "has_issues": true,
+            "has_projects": true,
+            "has_wiki": true,
+            "homepage": "https://example.invalid",
+            "merge_commit_message": "BLANK",
+            "merge_commit_title": "PR_TITLE",
+            "private": true,
+            "squash_merge_commit_message": "PR_BODY",
+            "squash_merge_commit_title": "PR_TITLE",
+            "topics": [
+              "one",
+              "two"
+            ],
+            "web_commit_signoff_required": true
+          },
+          "method": "PATCH",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"paused\":true,\"enabled\":false}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "apply",
+      "sha256": {
+        "github-janitor.yaml": "5ee37ffe36b4227d4630328681fb3b3d38a0229aef74c54c56a77043c3025e73"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   allow_merge_commit: true → false\n   allow_squash_merge: false → true\n   allow_rebase_merge: false → true\n   delete_branch_on_merge: false → true\n   has_issues: false → true\n   has_projects: false → true\n   has_wiki: false → true\n   has_discussions: false → true\n   allow_update_branch: false → true\n   web_commit_signoff_required: false → true\n   allow_forking: false → true\n   squash_merge_commit_title:  → PR_TITLE\n   squash_merge_commit_message:  → PR_BODY\n   merge_commit_title:  → PR_TITLE\n   merge_commit_message:  → BLANK\n   description:  → a \"quote\" ☃\n   homepage:  → https://example.invalid\n   topics: [] → [one two]\n   default_branch:  → trunk\n   allow_auto_merge: false → true\n   visibility: public → private\n   security.dependabot_alerts: false → true\n   security.dependabot_security_updates: false → true\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {topics: [], has_wiki: false, description: null}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "empty",
+      "sha256": {
+        "github-janitor.yaml": "469e8a0e29bab119be77e6929d75bbc11a997b820712d1f8afeb3a1406dd810d"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {topics: [one]}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{\"topics\":[\"one\"]}",
+            "status": 200
+          }
+        },
+        {
+          "body": {
+            "topics": [
+              "one"
+            ]
+          },
+          "method": "PATCH",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "repeat",
+      "sha256": {
+        "github-janitor.yaml": "56a4d0d1cc104494213b8f51232ddd587e368720221ed21d71e16f71f17bedd8"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   topics: [] → [one]\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: gone}\n  - {owner: fixture, name: denied}\n  - {owner: fixture, name: broken}\n  - {owner: fixture, name: patch}\n  - {owner: fixture, name: ok}\n  - {owner: fixture, name: equal}\nsettings: {has_wiki: true}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/gone",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/denied",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 403
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/broken",
+          "response": {
+            "body": "{",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/patch",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": {
+            "has_wiki": true
+          },
+          "method": "PATCH",
+          "path": "/repos/fixture/patch",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 500
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/ok",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": {
+            "has_wiki": true
+          },
+          "method": "PATCH",
+          "path": "/repos/fixture/ok",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/equal",
+          "response": {
+            "body": "{\"has_wiki\":true}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "mixed",
+      "sha256": {
+        "github-janitor.yaml": "7c3c95f8fccc6f55f0c9a750ff834121a1e44974551ff924a8ad7f1c0c985f0e"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 6\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/gone\n   Skipped: repository does not exist\n\n✗ fixture/denied\n   Error: failed to get repository fixture/denied: GET https://api.github.com/repos/fixture/denied: 403 fixture failure []\n\n✗ fixture/broken\n   Error: failed to get repository fixture/broken: unexpected EOF\n\n✗ fixture/patch\n   Error: failed to update settings: failed to update repository fixture/patch: PATCH https://api.github.com/repos/fixture/patch: 500 fixture failure []\n\n✓ fixture/ok\n   has_wiki: false → true\n\n✓ fixture/equal\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: false, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":false,\"paused\":true}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "toggle-0000",
+      "sha256": {
+        "github-janitor.yaml": "a39033b2159b97c049e4f405e414ea01c7a06f601010c38ec265de0174e6becd"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: false, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":true,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-0001",
+      "sha256": {
+        "github-janitor.yaml": "a39033b2159b97c049e4f405e414ea01c7a06f601010c38ec265de0174e6becd"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_security_updates: true → false\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: false, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":false,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-0010",
+      "sha256": {
+        "github-janitor.yaml": "a39033b2159b97c049e4f405e414ea01c7a06f601010c38ec265de0174e6becd"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_alerts: true → false\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: false, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":true,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-0011",
+      "sha256": {
+        "github-janitor.yaml": "a39033b2159b97c049e4f405e414ea01c7a06f601010c38ec265de0174e6becd"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_alerts: true → false\n   security.dependabot_security_updates: true → false\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":false,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-1000",
+      "sha256": {
+        "github-janitor.yaml": "89c128f824244006f477a834d00e316f1bff80b9fa09b0959bb3af23c1b14c22"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_alerts: false → true\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":true,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-1001",
+      "sha256": {
+        "github-janitor.yaml": "89c128f824244006f477a834d00e316f1bff80b9fa09b0959bb3af23c1b14c22"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_alerts: false → true\n   security.dependabot_security_updates: true → false\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":false,\"paused\":true}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "toggle-1010",
+      "sha256": {
+        "github-janitor.yaml": "89c128f824244006f477a834d00e316f1bff80b9fa09b0959bb3af23c1b14c22"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":true,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-1011",
+      "sha256": {
+        "github-janitor.yaml": "89c128f824244006f477a834d00e316f1bff80b9fa09b0959bb3af23c1b14c22"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_security_updates: true → false\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":false,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-1100",
+      "sha256": {
+        "github-janitor.yaml": "65641e17d8c85f5163dcd142e3521332a3ea1ead37735494614f5a4ebb1c7083"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_alerts: false → true\n   security.dependabot_security_updates: false → true\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":true,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-1101",
+      "sha256": {
+        "github-janitor.yaml": "65641e17d8c85f5163dcd142e3521332a3ea1ead37735494614f5a4ebb1c7083"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_alerts: false → true\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":false,\"paused\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        }
+      ],
+      "id": "toggle-1110",
+      "sha256": {
+        "github-janitor.yaml": "65641e17d8c85f5163dcd142e3521332a3ea1ead37735494614f5a4ebb1c7083"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n   security.dependabot_security_updates: false → true\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":true,\"paused\":true}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "toggle-1111",
+      "sha256": {
+        "github-janitor.yaml": "65641e17d8c85f5163dcd142e3521332a3ea1ead37735494614f5a4ebb1c7083"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✓ fixture/one\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 403
+          }
+        }
+      ],
+      "id": "alerts-read",
+      "sha256": {
+        "github-janitor.yaml": "65641e17d8c85f5163dcd142e3521332a3ea1ead37735494614f5a4ebb1c7083"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✗ fixture/one\n   Error: failed to get dependabot alerts for fixture/one: GET https://api.github.com/repos/fixture/one/vulnerability-alerts: 403 fixture failure []\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 500
+          }
+        }
+      ],
+      "id": "updates-read",
+      "sha256": {
+        "github-janitor.yaml": "65641e17d8c85f5163dcd142e3521332a3ea1ead37735494614f5a4ebb1c7083"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✗ fixture/one\n   Error: failed to get dependabot security updates for fixture/one: GET https://api.github.com/repos/fixture/one/automated-security-fixes: 500 fixture failure []\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 403
+          }
+        }
+      ],
+      "id": "alerts-put",
+      "sha256": {
+        "github-janitor.yaml": "65641e17d8c85f5163dcd142e3521332a3ea1ead37735494614f5a4ebb1c7083"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✗ fixture/one\n   Error: failed to set dependabot alerts=true for fixture/one: PUT https://api.github.com/repos/fixture/one/vulnerability-alerts: 403 fixture failure []\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 500
+          }
+        }
+      ],
+      "id": "updates-put",
+      "sha256": {
+        "github-janitor.yaml": "65641e17d8c85f5163dcd142e3521332a3ea1ead37735494614f5a4ebb1c7083"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✗ fixture/one\n   Error: failed to set dependabot security updates=true for fixture/one: PUT https://api.github.com/repos/fixture/one/automated-security-fixes: 500 fixture failure []\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: false, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 403
+          }
+        }
+      ],
+      "id": "updates-delete",
+      "sha256": {
+        "github-janitor.yaml": "a39033b2159b97c049e4f405e414ea01c7a06f601010c38ec265de0174e6becd"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✗ fixture/one\n   Error: failed to set dependabot security updates=false for fixture/one: DELETE https://api.github.com/repos/fixture/one/automated-security-fixes: 403 fixture failure []\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": "transport",
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: false, dependabot_security_updates: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"enabled\":true}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "DELETE",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 500
+          }
+        }
+      ],
+      "id": "alerts-delete",
+      "sha256": {
+        "github-janitor.yaml": "a39033b2159b97c049e4f405e414ea01c7a06f601010c38ec265de0174e6becd"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✗ fixture/one\n   Error: failed to set dependabot alerts=false for fixture/one: DELETE https://api.github.com/repos/fixture/one/vulnerability-alerts: 500 fixture failure []\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "apply"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {security: {dependabot_alerts: true, dependabot_security_updates: true}, github_pages: {enabled: true}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 404
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/vulnerability-alerts",
+          "response": {
+            "body": "",
+            "status": 204
+          }
+        },
+        {
+          "body": null,
+          "method": "PUT",
+          "path": "/repos/fixture/one/automated-security-fixes",
+          "response": {
+            "body": "{\"message\":\"fixture failure\"}",
+            "status": 500
+          }
+        }
+      ],
+      "id": "pages-wins",
+      "sha256": {
+        "github-janitor.yaml": "d624a10cfe7e99ef6a511947d66d5521b2552a157ecdff84eab7993ef327cd39"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: APPLYING\nRepositories: 1\n\n\n============================================================\nAPPLY RESULTS\n============================================================\n\n✗ fixture/one\n   Error: GitHub Pages must be configured manually (API limitation): visit https://github.com/fixture/one/settings/pages\n\n============================================================\n"
+    },
+    {
+      "args": [
+        "plan"
+      ],
+      "created": {},
+      "difference": null,
+      "env": {
+        "GITHUB_TOKEN": "dummy-selected"
+      },
+      "files": {
+        "github-janitor.yaml": "repositories:\n  - {owner: fixture, name: one}\nsettings: {github_pages: {enabled: false}}\n"
+      },
+      "http": [
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/user",
+          "response": {
+            "body": "{\"login\":\"fixture-user\"}",
+            "status": 200
+          }
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "path": "/repos/fixture/one",
+          "response": {
+            "body": "{\"has_pages\":true}",
+            "status": 200
+          }
+        }
+      ],
+      "id": "pages",
+      "sha256": {
+        "github-janitor.yaml": "deddb17fe261588dd74c75ceff27abbf5f2cc801fed8870dffc94dc5d1bfe920"
+      },
+      "status": 0,
+      "stderr": "",
+      "stdout": "Authenticated as: fixture-user (token from: --token flag)\n\nMode: DRY-RUN (preview only)\nRepositories: 1\n\n\n============================================================\nPLAN RESULTS\n============================================================\n\n✗ fixture/one\n   Error: GitHub Pages must be configured manually (API limitation): visit https://github.com/fixture/one/settings/pages\n\n============================================================\n"
+    }
+  ],
+  "revision": "ea2a9073c2965c94a210f694fb45564bb2d7e0b6",
+  "schema": 1
+}

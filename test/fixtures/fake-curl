@@ -1,0 +1,28 @@
+#!/bin/sh
+# Offline A4 executable. Inspect the invocation in memory; never persist input.
+set -eu
+[ "$#" = 3 ] && [ "$1" = -q ] && [ "$2" = --config ] && [ "$3" = - ] || exit 90
+[ -z "${GITHUB_TOKEN+x}${HOME+x}${HTTPS_PROXY+x}" ] || exit 91
+IFS= read -r url
+IFS= read -r method
+auth=0
+while IFS= read -r line; do
+    case "$line" in
+        'header = "Authorization: Bearer D3-sentinel"')
+            [ "$auth" = 0 ] || exit 92
+            auth=1 ;;
+        *[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]:*) exit 92 ;;
+    esac
+done
+[ "$auth" = 1 ] || exit 92
+printf 'D3-sentinel\n' >&2
+case "$url" in
+    'url = "https://api.github.com/user"')
+        [ "$method" = 'request = "GET"' ] || exit 93
+        printf 'a\377\n302' ;;
+    *'/timeout"') i=0; while [ "$i" -lt 1000000 ]; do i=$((i+1)); done; printf '\n200' ;;
+    *'/truncated"') printf 'body\n20' ;;
+    *'/failure"') printf 'D3-sentinel\n200'; exit 23 ;;
+    *'/large"') i=0; while [ "$i" -lt 129 ]; do printf '%65536s' x; i=$((i+1)); done; printf '\n200' ;;
+    *) exit 94 ;;
+esac

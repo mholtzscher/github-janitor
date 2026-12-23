@@ -1,70 +1,140 @@
 [tools]
-go = "1.27.1"
-
-[env]
-CGO_ENABLED = "0"
+"github:anomalyco/blood" = "0.0.19"
 
 [tasks.build]
-description = "Build the CLI"
-run = "go build -o github-janitor ."
-
-[tasks.build-release]
-description = "Build a stripped CLI"
-run = 'go build -ldflags="-s -w" -o github-janitor .'
+alias = "build-release"
+run = "blood build --release -o ./github-janitor"
 
 [tasks.run]
-description = "Run the CLI with arguments"
 raw_args = true
-run = "go run ."
+depends = ["build"]
+run = "./github-janitor"
 
-[tasks.test]
-description = "Run all tests"
-run = "go test ./..."
-
-[tasks.test-verbose]
-description = "Run all tests verbosely"
-run = "go test -v ./..."
-
-[tasks.test-run]
-description = "Run tests matching a name"
-usage = 'arg "<name>"'
-run = 'go test -run "$usage_name" ./...'
-
-[tasks.test-pkg]
-description = "Test a package"
-usage = 'arg "<package>"'
-run = 'go test "./$usage_package"'
-
-[tasks.fmt]
-description = "Format Go code"
-run = "go fmt ./..."
-
-[tasks.vet]
-description = "Run Go static analysis"
-run = "go vet ./..."
+[tasks.typecheck]
+run = "blood check"
 
 [tasks.lint]
-description = "Run golangci-lint from go.mod"
-run = "go tool golangci-lint run"
+run = "blood lint src"
 
-[tasks.tidy]
-description = "Tidy Go modules"
-run = "go mod tidy"
+# Blood 0.0.19 has no fmt. Check LF, final newline and trailing whitespace.
+[tasks.format]
+alias = "fmt"
+run = '''
+python3 - <<'PY'
+from pathlib import Path
+import sys
 
-[tasks.check]
-description = "Format, vet, lint, test, and verify tidy modules"
+bad = False
+for path in [Path("package.blood"), *sorted(Path("src").rglob("*.blood"))]:
+    data = path.read_bytes()
+    lines = data.replace(b"\r\n", b"\n").split(b"\n")
+    clean = b"\n".join(line.rstrip(b" \t") for line in lines).rstrip(b"\n") + b"\n"
+    if clean != data:
+        print(f"{path}: check line endings, trailing whitespace and final newline", file=sys.stderr)
+        bad = True
+sys.exit(bad)
+PY
+'''
+
+[tasks.test]
 run = [
-  { task = "fmt" },
-  { task = "vet" },
-  { task = "lint" },
-  { task = "test" },
-  "go mod tidy -diff",
+  "blood test --skip-tag replay",
+  "blood test src/domain_tests.blood src/plan_tests.blood src/report_tests.blood --skip-tag replay --engine vm",
 ]
 
-[tasks.update-deps]
-description = "Update Go dependencies"
-run = ["go get -u ./...", "go mod tidy"]
+[tasks."test:binary"]
+depends = ["build"]
+run = '''
+python=$(command -v python3) || exit 1
+case "$python" in /*) ;; *) echo "Expected an absolute python3 path" >&2; exit 1 ;; esac
+JANITOR_PYTHON="$python" BLOOD_NO_VERDICT_CACHE=1 blood test --tag replay --engine native --timeout 60
+'''
 
-[tasks.govulncheck]
-description = "Run govulncheck (requires it on PATH)"
-run = "govulncheck ./..."
+[tasks.check]
+run = [
+  { task = "format" },
+  { task = "typecheck" },
+  { task = "lint" },
+  { task = "test" },
+  { task = "test:binary" },
+]
+
+[tasks."test:seeds"]
+run = [
+  "blood test --skip-tag replay --seeds 0:100",
+  "blood test src/plan_tests.blood --skip-tag replay --engine vm --seeds 0:100",
+]
+
+[tasks."test:fuzz"]
+run = "blood test --skip-tag replay --tag vm --engine vm --fuzz 1000"
+
+# Blood rejects tag filters with --trace. A token selects exactly one VM case.
+[tasks."test:replay"]
+description = "Trace one VM failure: mise run test:replay -- TOKEN"
+run = "blood test --engine vm --trace --replay"
+
+# Mark tape and fiber tests @tag("vm") to keep them off native engines.
+[vars]
+native = "blood test --skip-tag replay --skip-tag vm --engine native"
+
+[env]
+BLOOD_CC = "{% set nix_clang = '/nix/store/2lpivvfc9izw43sgwivn6kxjail5c560-clang-wrapper-21.1.8/bin/clang' %}{% if env.BLOOD_CC %}{{ env.BLOOD_CC }}{% elif nix_clang is file %}{{ nix_clang }}{% else %}clang{% endif %}"
+
+# Blood 0.0.19's Linux amd64 archive lacks __blood_heap_allocs. Let Blood
+# rebuild it in a private copy, published atomically for concurrent tasks.
+[env.BLOOD_STD_STORE]
+tools = true
+value = '''
+{%- if os() == "linux" and arch() == "x64" -%}
+{{ exec(command='
+set -eu
+store="$PWD/.blood/std-0.0.19-linux-amd64"
+if [ ! -d "$store" ]; then
+    compiler=$(command -v blood) || exit 0
+    src=$(dirname "$(readlink -f "$compiler")")/std-store
+    mkdir -p .blood
+    tmp=$(mktemp -d .blood/std.XXXXXXXX)
+    trap "rm -rf $tmp" EXIT
+    mkdir "$tmp/store"
+    tar -C "$src" --exclude=std-archive -cf "$tmp/std.tar" .
+    tar -C "$tmp/store" -xf "$tmp/std.tar"
+    chmod -R u+w "$tmp/store"
+    mv -Tn "$tmp/store" "$store" || test -d "$store"
+fi
+echo "$store"
+') }}
+{%- else -%}
+{{ env.BLOOD_STD_STORE | default(value=tools["github:anomalyco/blood"].path ~ "/std-store") }}
+{%- endif -%}
+'''
+
+[tasks."test:dev"]
+run = "{{ vars.native }} --dev"
+
+[tasks."test:release"]
+run = "{{ vars.native }} --release"
+
+[tasks."test:guard"]
+run = "{{ vars.native }} --guard"
+
+[tasks."test:asan"]
+env.ASAN_OPTIONS = "detect_leaks=1:halt_on_error=1"
+run = "{{ vars.native }} --asan"
+
+[tasks."test:ubsan"]
+env.UBSAN_OPTIONS = "halt_on_error=1"
+run = "{{ vars.native }} --ubsan"
+
+[tasks.verify]
+description = "Run A7 serially; report unsupported lanes separately"
+env.BLOOD_NO_VERDICT_CACHE = "1"
+run = [
+  { task = "test" },
+  { task = "test:seeds" },
+  { task = "test:fuzz" },
+  { task = "test:dev" },
+  { task = "test:release" },
+  { task = "test:guard" },
+  { task = "test:asan" },
+  { task = "test:ubsan" },
+]

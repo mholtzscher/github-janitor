@@ -1,0 +1,360 @@
+namespace janitor.batch_tests
+
+@derive(Copy, Eq)
+priv enum Stage { Read, Patch, Security, Set(janitor.domain.Toggle), Invalid }
+
+@derive(Eq)
+priv struct Call {
+    repo: janitor.domain.Repo,
+    stage: Stage,
+}
+
+@derive(Eq)
+priv struct Batch {
+    calls: Vec<Call> = [],
+    results: Vec<janitor.domain.Outcome> = [],
+}
+
+priv shareable service Tape {
+    fn record(repo: janitor.domain.Repo, stage: Stage) -> u64;
+    fn calls() -> Vec<Call>;
+}
+
+priv layer Recording(move responses: Vec<u64>): Tape {
+    let events: std.sync.Shared<std.sync.Mutex<Vec<Call>>> = std.sync.Shared.new_mutex<Vec<Call>>([])
+    fn record(repo: janitor.domain.Repo, stage: Stage) -> u64 {
+        std.sync.Shared.with_mutex<Vec<Call>, ()>(events) { mut log => log.push(Call { repo: repo.clone(), stage }) }
+        let index: u64 = if repo.name == "first" { 0 } else { 1 }
+        responses.get_cloned(index) ?? 0
+    }
+    fn calls() -> Vec<Call> {
+        std.sync.Shared.with_mutex<Vec<Call>, Vec<Call>>(events) { mut log => log.clone() }
+    }
+}
+
+priv fn disabled() -> janitor.domain.Security {
+    janitor.domain.Security { alerts: false, updates: false, paused: false }
+}
+
+priv layer Reads(move fields: janitor.domain.Observed, observed: janitor.domain.Security): janitor.github.Reader needs { Tape } {
+    fn repository(repo: janitor.domain.Repo) -> Option<janitor.domain.Snapshot> fails { janitor.domain.Failure } {
+        let code = Tape.record(repo, .Read)
+        if code % 7 == 1 { return .None }
+        if code % 7 == 2 { fail .Request(.Repository, .Http(403)) }
+        .Some(janitor.domain.Snapshot { fields: fields.clone(), has_pages: code >= 7 })
+    }
+    fn security(repo: janitor.domain.Repo) -> janitor.domain.Security fails { janitor.domain.Failure } {
+        if Tape.record(repo, .Security) % 7 == 4 { fail .Request(.Updates, .Decode) }
+        observed
+    }
+}
+
+priv layer Writes: janitor.github.Writer needs { Tape } {
+    fn edit(repo: janitor.domain.Repo, patch: janitor.domain.Desired) fails { janitor.domain.Failure } {
+        let valid = patch == janitor.domain.Desired { has_wiki: .Some(true) }
+        if Tape.record(repo, if valid { .Patch } else { .Invalid }) % 7 == 3 { fail .Request(.Edit, .Http(500)) }
+    }
+    fn set(repo: janitor.domain.Repo, toggle: janitor.domain.Toggle) fails { janitor.domain.Failure } {
+        let code = Tape.record(repo, .Set(toggle)) % 7
+        match toggle {
+            .Alerts(_) => if code == 5 { fail .Request(.Set(toggle), .Transport) },
+            .Updates(_) => if code == 6 { fail .Request(.Set(toggle), .Http(422)) },
+        }
+    }
+}
+
+priv fn config() -> janitor.domain.Config {
+    janitor.domain.Config {
+        repositories: [
+            janitor.domain.Repo { owner: "org", name: "first" },
+            janitor.domain.Repo { owner: "org", name: "second" },
+        ],
+        settings: janitor.domain.Settings {
+            fields: janitor.domain.Desired { has_wiki: .Some(true) },
+            security: .Some(.EnableUpdates),
+            pages: .Some(false),
+        },
+    }
+}
+
+// Fixed drift gives a pinned protocol. A failed attempt remains in the trace.
+// Only repository and patch failures bypass the final Pages comparison.
+priv fn expected(repos: Vec<janitor.domain.Repo>, codes: Vec<u64>, preview: bool) -> Batch {
+    let batch = Batch {}
+    let stages: Vec<Stage> = if preview { [.Read, .Security] } else { [.Read, .Patch, .Security, .Set(.Alerts(true)), .Set(.Updates(true))] }
+    for index in 0..repos.len() {
+        let repo = repos[index].clone()
+        let code = codes[index] % 7
+        let changes: Vec<janitor.domain.Change> = []
+        let failure: Option<janitor.domain.Failure> = .None
+        let check_pages = false
+        for stage in stages {
+            batch.calls.push(Call { repo: repo.clone(), stage })
+            match stage {
+                .Read => {
+                    if code == 1 { break }
+                    if code == 2 { failure = .Some(.Request(.Repository, .Http(403))); break }
+                    changes.push(.Flag(.HasWiki, false, true))
+                },
+                .Patch => if code == 3 { failure = .Some(.Request(.Edit, .Http(500))); break },
+                .Security => {
+                    check_pages = true
+                    if code == 4 { failure = .Some(.Request(.Updates, .Decode)); break }
+                    changes.push(.Alerts(false, true))
+                    changes.push(.Updates(false, true))
+                },
+                .Set(.Alerts(_)) => if code == 5 { failure = .Some(.Request(.Set(.Alerts(true)), .Transport)); break },
+                .Set(.Updates(_)) => if code == 6 { failure = .Some(.Request(.Set(.Updates(true)), .Http(422))); break },
+                .Invalid => assert false,
+            }
+        }
+        if check_pages && codes[index] >= 7 {
+            changes.push(.Pages(true, false))
+            failure = .Some(.ManualPages)
+        }
+        if code == 1 {
+            batch.results.push(.Missing(repo))
+        } else if failure is .Some(reason) {
+            batch.results.push(.Failed(repo, reason, changes))
+        } else {
+            batch.results.push(.Changed(repo, changes))
+        }
+    }
+    batch
+}
+
+@derive(Copy, Eq)
+priv enum Fault { Clean, PreviewWrite, Stop, Swallow }
+
+priv fn conforms(n: u64, fault: Fault) -> bool needs { std.tasks.Tasks } {
+    let cfg = config()
+    let preview = n >= 196
+    let codes: Vec<u64> = [n % 14, n / 14 % 14]
+    let model = expected(cfg.repositories, codes, preview)
+    provide { Recording(move codes), Reads(janitor.domain.Observed {}, disabled()), Writes } {
+        if fault == .Stop { cfg.repositories = cfg.repositories.slice(0, 1) }
+        let results = if preview { janitor.run.preview(cfg, 1) } else { janitor.run.apply(cfg, 1) }
+        if fault == .PreviewWrite && preview {
+            let attempt = try janitor.github.Writer.set(cfg.repositories[0], .Alerts(true))
+            if attempt.is_err() { return false }
+        }
+        if fault == .Swallow {
+            for item in mut results {
+                if item.clone() is .Failed(repo, _, changes) {
+                    item = if changes.is_empty() { .Unchanged(repo) } else { .Changed(repo, changes) }
+                }
+            }
+        }
+        let observed = Batch { calls: Tape.calls(), results }
+        observed == model
+    }
+}
+
+test "apply stops at the failed disable attempt and reports both planned changes" {
+    let repo = janitor.domain.Repo { owner: "org", name: "first" }
+    let settings = janitor.domain.Settings { security: .Some(.Configure { alerts: .Some(false), disable_updates: true }) }
+    let cfg = janitor.domain.Config { repositories: [repo.clone()], settings }
+    let enabled = janitor.domain.Security { alerts: true, updates: true, paused: false }
+    let attempts: Vec<Call> = [
+        Call { repo: repo.clone(), stage: .Read },
+        Call { repo: repo.clone(), stage: .Security },
+        Call { repo: repo.clone(), stage: .Set(.Updates(false)) },
+    ]
+    let codes: Vec<u64> = [6, 5]
+    for code in codes {
+        let failure: janitor.domain.Failure = if code == 6 {
+            .Request(.Set(.Updates(false)), .Http(422))
+        } else {
+            attempts.push(Call { repo: repo.clone(), stage: .Set(.Alerts(false)) })
+            .Request(.Set(.Alerts(false)), .Transport)
+        }
+        provide { std.tasks.PoolTasks, Recording([code]), Reads(janitor.domain.Observed {}, enabled), Writes } {
+            let results = janitor.run.apply(cfg, 1)
+            assert Tape.calls() == attempts
+            assert results == [.Failed(repo.clone(), failure, [.Alerts(true, false), .Updates(true, false)])]
+        }
+    }
+}
+
+test "runner matches every pair of bounded responses in both modes" {
+    provide { std.tasks.PoolTasks } {
+        for n in 0..392 { assert conforms(n, .Clean) }
+    }
+}
+
+// Responses belong to identities, even when the input order changes.
+priv fn run_batch(cfg: janitor.domain.Config, codes: Vec<u64>, preview: bool, limit: u64) -> Batch needs { std.tasks.Tasks } {
+    provide { Recording(codes.clone()), Reads(janitor.domain.Observed {}, disabled()), Writes } {
+        let results = if preview { janitor.run.preview(cfg, limit) } else { janitor.run.apply(cfg, limit) }
+        Batch { calls: Tape.calls(), results }
+    }
+}
+
+priv fn for_repo(batch: Batch, repo: janitor.domain.Repo) -> Batch {
+    let local = Batch {}
+    for call in batch.calls {
+        if call.repo == repo { local.calls.push(call.clone()) }
+    }
+    for result in batch.results {
+        let identity = match result {
+            .Missing(r) => r,
+            .Unchanged(r) => r,
+            .Changed(r, _) => r,
+            .Failed(r, _, _) => r,
+        }
+        if identity == repo { local.results.push(result.clone()) }
+    }
+    local
+}
+
+test "reordering repositories preserves each outcome and request sequence in both modes" {
+    provide { std.tasks.PoolTasks } {
+        let cfg = config()
+        let reversed = cfg.clone()
+        reversed.repositories = [cfg.repositories[1].clone(), cfg.repositories[0].clone()]
+        for first in 0..14 {
+            for second in 0..14 {
+                let codes: Vec<u64> = [first, second]
+                for preview in [false, true] {
+                    let forward = run_batch(cfg, codes, preview, 2)
+                    let backward = run_batch(reversed, codes, preview, 1)
+                    assert backward == expected(reversed.repositories, [second, first], preview)
+                    assert forward.results == expected(cfg.repositories, codes, preview).results
+                    assert forward.calls.len() == backward.calls.len()
+                    for repo in cfg.repositories {
+                        let local = for_repo(forward, repo)
+                        assert local.results.len() == 1
+                        assert local == for_repo(backward, repo)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "preview and apply agree on planned changes when writes succeed" {
+    let cfg = config()
+    // Include missing repositories, read failures and Pages drift, but no write failures.
+    let observations: Vec<u64> = [0, 1, 2, 4, 7, 8, 9, 11]
+    for first in observations {
+        for second in observations {
+            provide { std.tasks.PoolTasks, Recording([first, second]), Reads(janitor.domain.Observed {}, disabled()), Writes } {
+                let preview = janitor.run.preview(cfg, 1)
+                let applied = janitor.run.apply(cfg, 1)
+                assert preview == applied
+            }
+        }
+    }
+}
+
+priv layer SuccessfulWrites(expected: janitor.domain.Desired): janitor.github.Writer needs { Tape } {
+    fn edit(repo: janitor.domain.Repo, patch: janitor.domain.Desired) fails { janitor.domain.Failure } {
+        if patch != expected { fail .Request(.Edit, .Decode) }
+        let _ = Tape.record(repo, .Patch)
+    }
+    fn set(repo: janitor.domain.Repo, toggle: janitor.domain.Toggle) fails { janitor.domain.Failure } {
+        let _ = Tape.record(repo, .Set(toggle))
+    }
+}
+
+test "archiving retains an unchanged false wiki setting in the edit" {
+    let repo = janitor.domain.Repo { owner: "org", name: "first" }
+    let fields = janitor.domain.Desired { has_wiki: .Some(false), archived: .Some(true) }
+    let cfg = janitor.domain.Config { repositories: [repo.clone()], settings: janitor.domain.Settings { fields } }
+    let current = janitor.domain.Observed { has_wiki: false, archived: false }
+    provide { std.tasks.PoolTasks, Recording([0]), Reads(move current, disabled()), SuccessfulWrites(cfg.settings.fields) } {
+        let preview = janitor.run.preview(cfg, 1)
+        let applied = janitor.run.apply(cfg, 1)
+        assert preview == applied
+        assert Tape.calls() == [
+            Call { repo: repo.clone(), stage: .Read },
+            Call { repo: repo.clone(), stage: .Read },
+            Call { repo: repo.clone(), stage: .Patch },
+        ]
+    }
+}
+
+test "preview and successful apply agree across generated settings and observations" (seed: u64) {
+    let verdict = verify.check(seed: seed, trials: 64) { mut t =>
+        let fields = janitor.domain.Observed { has_wiki: t.draw<bool>(), archived: t.draw<bool>() }
+        let observed = janitor.domain.Security { alerts: t.draw<bool>(), updates: t.draw<bool>(), paused: t.draw<bool>() }
+        let settings = janitor.domain.Settings {}
+        if t.draw<bool>() { settings.fields.has_wiki = .Some(t.draw<bool>()) }
+        if t.draw<bool>() { settings.fields.archived = .Some(t.draw<bool>()) }
+        if t.draw<bool>() {
+            let alerts: Option<bool> = if t.draw<bool>() { .Some(t.draw<bool>()) } else { .None }
+            settings.security = if t.draw<bool>() {
+                .Some(.EnableUpdates)
+            } else {
+                .Some(.Configure { alerts, disable_updates: t.draw<bool>() })
+            }
+        }
+
+        let repo = janitor.domain.Repo { owner: "org", name: "first" }
+        let cfg = janitor.domain.Config { repositories: [repo.clone()], settings }
+        let reads: Vec<Call> = [Call { repo: repo.clone(), stage: .Read }]
+        if cfg.settings.security.is_some() { reads.push(Call { repo: repo.clone(), stage: .Security }) }
+        let expected_calls = reads.clone()
+        expected_calls.push(Call { repo: repo.clone(), stage: .Read })
+        if (cfg.settings.fields.has_wiki ?? fields.has_wiki) != fields.has_wiki ||
+            (cfg.settings.fields.archived ?? fields.archived) != fields.archived {
+            expected_calls.push(Call { repo: repo.clone(), stage: .Patch })
+        }
+        if cfg.settings.security is .Some(goal) {
+            expected_calls.push(Call { repo: repo.clone(), stage: .Security })
+            match goal {
+                .EnableUpdates => {
+                    if !observed.alerts { expected_calls.push(Call { repo: repo.clone(), stage: .Set(.Alerts(true)) }) }
+                    if !observed.updates { expected_calls.push(Call { repo: repo.clone(), stage: .Set(.Updates(true)) }) }
+                },
+                .Configure { alerts, disable_updates } => {
+                    if disable_updates && observed.updates {
+                        expected_calls.push(Call { repo: repo.clone(), stage: .Set(.Updates(false)) })
+                    }
+                    if alerts is .Some(value) {
+                        if value != observed.alerts {
+                            expected_calls.push(Call { repo: repo.clone(), stage: .Set(.Alerts(value)) })
+                        }
+                    }
+                },
+            }
+        }
+        provide { std.tasks.PoolTasks, Recording([0]), Reads(move fields, observed), SuccessfulWrites(cfg.settings.fields) } {
+            let preview = janitor.run.preview(cfg, 1)
+            if Tape.calls() != reads { return false }
+            let applied = janitor.run.apply(cfg, 1)
+            preview == applied && Tape.calls() == expected_calls
+        }
+    }
+    verdict.assert_ok()
+    assert verdict is .Sampled { .. }
+}
+
+test "generated runner responses agree with the batch model" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        let verdict = verify.check_compare<u64, bool>(
+            verify.TrialOptions { seed, trials: 32 },
+            |mut t| t.draw<u64>() % 392,
+            |n| conforms(n, .Clean),
+            |_n| true,
+        )
+        verdict.assert_ok()
+        assert verdict is .Sampled { .. }
+    }
+}
+
+test "batch oracle detects preview writes, early termination and lost failures" {
+    provide { std.tasks.PoolTasks } {
+        for fault in [Fault.PreviewWrite, Fault.Stop, Fault.Swallow] {
+            let sample: u64 = if fault == .PreviewWrite { 196 } else { 5 }
+            let verdict = verify.check_compare<u64, bool>(
+                verify.TrialOptions { trials: 1 },
+                |mut _t| sample,
+                |n| conforms(n, fault),
+                |_n| true,
+            )
+            let name = if fault == .PreviewWrite { "preview write" } else if fault == .Stop { "early stop" } else { "lost failure" }
+            assert verify.breaks(name, verdict, kind: .Some(.DiffDiverge)) is .Caught { .. }
+        }
+    }
+}

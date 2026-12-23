@@ -1,112 +1,64 @@
-# AGENTS.md - AI Agent Guidelines for github-janitor
-
-A Go CLI tool with mise-managed development tasks
-
-**Stack**: Go 1.27+, urfave/cli/v3
-
-## Rules
+# github-janitor contributor guidance
 
 **Never commit code unless explicitly prompted by the user.**
+
 **Always run `mise run check` after making changes.**
 
-## Commands
+Keep tests offline with synthetic credentials, temporary directories and
+fake curl. Leave the tracked `github-janitor.yaml` unchanged: its unsupported
+settings are a regression case. Never execute its commands.
 
-Use `mise install` for the Go toolchain and `mise run` for development tasks.
+## Workflow
 
-```bash
-# Build
-mise run build                 # dev build
-mise run build-release         # release build
+Use `mise install` for Blood 0.0.19. Run tasks from the repository root.
+Use `mise exec -- blood` for focused compiler commands. `mise.toml` configures
+the Linux amd64 standard library workaround in `.blood/`.
 
-# Run
-mise run run -- <args>         # run locally
+- `mise run build` builds `./github-janitor` in release mode.
+- `mise run run -- --help` builds and displays usage.
+- `mise run test` uses automatic engine selection for non-replay tests, then
+  reruns pure domain, planner and report tests on the VM. Keep CLI tests in the automatic
+  run because `cli.Command` reaches host effects. Trace a VM failure with
+  `mise run test:replay -- TOKEN`. Retain minimized failures as regressions.
+- `mise run test:binary` builds and runs native replay tests with Python 3.
+- `mise run check` runs `format`, `typecheck`, `lint`, `test` and `test:binary`.
+  `format` checks LF, trailing whitespace and the final newline without editing.
+- `mise run verify` runs `test`, `test:seeds`, `test:fuzz`, `test:dev`,
+  `test:release`, `test:guard`, `test:asan` and `test:ubsan` serially.
+  If blocked, run remaining supported tasks separately. Report failures,
+  unsupported targets and skipped checks explicitly.
 
-# Test
-mise run test                  # all tests
-mise run test-verbose          # verbose test output
+## Blood conventions
 
-# Lint/format
-mise run fmt                   # format code
-mise run vet                   # static analysis
-mise run lint                  # comprehensive linting (golangci-lint)
-mise run check                 # run all checks
+- Keep changes focused. Prefer `std` and existing dependencies. Review
+  `package.blood` and `package.lock` together when dependencies change.
+- Use `priv` for helpers and `pub` for module interfaces. Use `PascalCase`
+  for types and `snake_case` for functions and fields. Follow nearby formatting.
+- Borrow by default. Use `mut` for exclusive updates and `move` for ownership
+  transfer. Treat YAML null as omitted for optional scalars only.
+  Use `Option<T>` to distinguish omission from `false` and `""`.
+  Prefer `get_view` or `get_cloned` for uncertain indices.
+- Declare services in `needs` and typed failures in `fails`. Propagate with
+  `?` and handle errors where they can be explained. Keep failures nonrecursive:
+  wrap each `RequestError` once as `Failure.Request(operation, error)`.
+- Keep the domain and pure planner together in `janitor.domain`, free of I/O.
+  Use `SecurityGoal.from_options` to require alerts when enabling updates.
+  Only the writer borrows desired fields for PATCH. Never clone them into
+  a separate `Patch`.
+- Use Blood’s `cli.Command` for parsing and help in `src/cli.blood` (`janitor.args`).
+  Keep YAML validation in `config`, API encoding
+  in `github`, HTTPS transport in `curl` and user-facing text in `report`.
+  Validate before authentication. Send credentials to curl only via stdin.
+  Never print credentials, raw configuration or transport dumps.
 
-# Dependencies
-mise run tidy                  # go mod tidy
-mise run update-deps           # update Go dependencies
-```
+## Regression tests
 
-## Project Structure
+Place `*_tests.blood` alongside the implementation. Assert ordered requests,
+changes, stdout, stderr and exit status exactly. Tag binary replay tests
+`@tag("replay")` and VM-only tape or fiber tests `@tag("vm")`. Use `verify`
+for generated cases and models. Distinguish sampling from proof.
 
-```
-github-janitor/
-├── main.go                     # Entry point
-├── cmd/
-│   ├── root.go                 # Root command, global flags
-│   └── example/                # 'example' subcommand package
-│       └── example.go          # Example subcommand
-├── internal/
-│   ├── cli/
-│   │   └── options.go          # GlobalOptions (shared across packages)
-│   └── example/
-│       └── example.go          # Example internal package
-├── go.mod
-├── go.sum
-└── mise.toml
-```
-
-## Code Style
-
-### Imports
-
-Order: stdlib -> external packages -> internal packages, separated by blank lines.
-Use goimports or let `go fmt` handle ordering.
-
-### Types
-
-- Use `string` for file paths.
-- Use `*T` (pointer) for optional values instead of sentinel values.
-- Return `error` for error conditions.
-
-### Naming
-
-- Types: `PascalCase` (MyType, MyStruct)
-- Functions/methods: `PascalCase` for exported, `camelCase` for unexported
-- Constants: `PascalCase` for exported, `camelCase` for unexported
-- Use descriptive names
-
-### Error Handling
-
-- Functions return `(T, error)` tuple.
-- Wrap errors with context: `fmt.Errorf("context: %w", err)`.
-- Check errors immediately after function calls.
-- Use user-facing messages, not debug dumps.
-
-### Formatting
-
-- Run `go fmt ./...` before committing.
-- Use `goimports` for import organization.
-- Let the tooling handle formatting decisions.
-
-### Testing
-
-- Tests live in `*_test.go` files alongside the code.
-- Use table-driven tests where appropriate.
-- Use `t.Run` for subtests.
-- Prefer exact assertions.
-
-## CLI/UX Guidelines
-
-- `fmt.Println` for normal output, `fmt.Fprintln(os.Stderr, ...)` for errors.
-- Avoid breaking existing CLI flags or subcommands.
-
-## Dependency Updates
-
-- Update `go.mod` and run `go mod tidy`.
-- Avoid new dependencies unless required.
-- Prefer the standard library before adding packages.
-
-## Repo Hygiene
-
-- Keep changes minimal and focused.
-- Avoid mass reformatting unless necessary.
+Preserve flag precedence, read-only previews, ordered writes, partial success
+and continued processing after repository failures. Completed batches exit 0
+even with repository errors. CLI usage errors exit 2. Command execution,
+configuration and authentication failures exit 1. Update the README when behavior changes.

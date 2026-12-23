@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
+      sha: ${{ steps.release.outputs.sha }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - name: Run release-please
@@ -24,28 +25,224 @@ jobs:
           config-file: .github/release-please-config.json
           manifest-file: .github/.release-please-manifest.json
 
-  goreleaser:
-    name: GoReleaser
-    runs-on: macos-latest
+  verify:
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_sha: ${{ needs.release-please.outputs.sha }}
+
+  stage:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, host: Linux x86_64, platform: linux_amd64}
+          - {runner: ubuntu-24.04-arm, host: Linux aarch64, platform: linux_arm64}
+          - {runner: macos-15, host: Darwin arm64, platform: darwin_arm64}
+          - {runner: macos-15, host: Darwin arm64, platform: darwin_amd64}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      PLATFORM: ${{ matrix.platform }}
+      HOST_PLATFORM: ${{ matrix.host }}
+      RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ needs.release-please.outputs.sha }}
+          persist-credentials: false
+      - name: Require release revision and compiler host
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]]
+          [[ "$(uname -sm)" == "$HOST_PLATFORM" ]]
+          if [[ "$PLATFORM" == darwin_amd64 ]]; then
+            arch -x86_64 /usr/bin/true || {
+              echo "::error::Rosetta unavailable; Intel verification required"
+              exit 1
+            }
+          fi
+      - uses: jdx/mise-action@v5
+      - name: Build and package
+        run: |
+          mise run check
+          if [[ "$PLATFORM" == darwin_amd64 ]]; then
+            rm github-janitor
+            mise exec -- blood build --release --target x86_64-apple-darwin -o ./github-janitor
+          fi
+          mkdir stage
+          archive="github-janitor_${TAG#v}_${PLATFORM}.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "stage/$archive" github-janitor README.md CHANGELOG.md
+          cd stage
+          shasum -a 256 "$archive" > "$archive.sha256"
+      - name: Verify unpacked architecture, version, help and frozen replay
+        run: |
+          (cd stage && shasum -a 256 -c ./*.sha256)
+          mkdir unpacked
+          tar -xzf stage/*.tar.gz -C unpacked
+          cd unpacked
+          case "$PLATFORM" in
+            darwin_amd64) [[ "$(lipo -archs github-janitor)" == x86_64 ]] ;;
+            darwin_arm64) [[ "$(lipo -archs github-janitor)" == arm64 ]] ;;
+            linux_amd64) file github-janitor | grep -F 'ELF 64-bit LSB' | grep -F 'x86-64' ;;
+            linux_arm64) file github-janitor | grep -F 'ELF 64-bit LSB' | grep -F 'ARM aarch64' ;;
+            *) exit 1 ;;
+          esac
+          version=$(./github-janitor --version)
+          [[ "$version" == "github-janitor version ${TAG#v}" ]]
+          help=$(./github-janitor --help)
+          grep -F 'Usage: github-janitor' <<< "$help"
+          grep -F 'Commands:' <<< "$help"
+          ln -s "$GITHUB_WORKSPACE/test" test
+          mkdir .github
+          cp "$GITHUB_WORKSPACE/.github/.release-please-manifest.json" .github/
+          export JANITOR_REPLAY_ROOT="$PWD"
+          JANITOR_PYTHON=$(command -v python3)
+          export JANITOR_PYTHON BLOOD_NO_VERDICT_CACHE=1
+          cd "$GITHUB_WORKSPACE"
+          rm github-janitor # Fail if the replay harness ignores JANITOR_REPLAY_ROOT.
+          # test:binary rebuilds. Run its native harness against the unpacked executable.
+          mise exec -- blood test --tag replay --engine native --timeout 60
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.platform }}
+          path: stage/
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
+  verify-intel:
+    needs: [release-please, stage]
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          go-version-file: go.mod
-          cache: true
+          name: verified-darwin_amd64
+          path: stage
+      - name: Verify staged archive and run offline smoke test on Intel hardware
+        working-directory: stage
+        shell: bash
+        run: |
+          [[ "$(uname -sm)" == "Darwin x86_64" ]]
+          [[ "$(sysctl -n machdep.cpu.vendor)" == GenuineIntel ]]
+          archive="github-janitor_${TAG#v}_darwin_amd64.tar.gz"
+          shasum -a 256 "$archive" | diff - "$archive.sha256"
+          mkdir unpacked
+          tar -xzf "$archive" -C unpacked
+          cd unpacked
+          [[ "$(lipo -archs github-janitor)" == x86_64 ]]
+          version=$(./github-janitor --version)
+          [[ "$version" == "github-janitor version ${TAG#v}" ]]
+          help=$(./github-janitor --help)
+          grep -F 'Usage: github-janitor' <<< "$help"
+          grep -F 'Commands:' <<< "$help"
+          GITHUB_JANITOR_CONFIG=smoke.yaml ./github-janitor init
+          grep -Fx 'repositories:' smoke.yaml
+          grep -Fx 'settings:' smoke.yaml
 
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
+  publish:
+    needs: [release-please, verify, stage, verify-intel]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      GH_REPO: mholtzscher/github-janitor
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          version: "~> v2"
-          args: release --clean
+          pattern: verified-*
+          merge-multiple: true
+          path: stage
+      - name: Verify archive set and prepare tap formula
+        working-directory: stage
+        shell: bash
+        run: |
+          version=${TAG#v}
+          repo="https://github.com/$GH_REPO"
+          archives=(*.tar.gz)
+          [[ ${#archives[@]} == 4 ]]
+          for platform in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
+            archive="github-janitor_${version}_${platform}.tar.gz"
+            sha256sum "$archive" | diff - "$archive.sha256"
+            cat "$archive.sha256" >> checksums.txt
+          done
+          sha256sum -c checksums.txt
+          resource() {
+            local archive="github-janitor_${version}_${1}.tar.gz"
+            local digest
+            digest=$(cut -d ' ' -f1 "$archive.sha256")
+            printf '      url "%s/releases/download/%s/%s"\n      sha256 "%s"\n' "$repo" "$TAG" "$archive" "$digest"
+          }
+          {
+            cat <<RUBY
+          class GithubJanitor < Formula
+            desc "Cleanup and Sync GitHub Repository Settings"
+            homepage "$repo"
+            version "$version"
+            license "MIT"
+          RUBY
+            for os in darwin linux; do
+              if [[ "$os" == darwin ]]; then echo '  on_macos do'; else echo '  on_linux do'; fi
+              echo '    if Hardware::CPU.arm?'
+              resource "${os}_arm64"
+              echo '    elsif Hardware::CPU.intel?'
+              resource "${os}_amd64"
+              echo '    end'
+              echo '  end'
+            done
+            cat <<'RUBY'
+
+            def install
+              bin.install "github-janitor"
+            end
+
+            test do
+              system "#{bin}/github-janitor", "--version"
+            end
+          end
+          RUBY
+          } > github-janitor.rb
+          ruby -c github-janitor.rb
+          cat github-janitor.rb
+          while read -r digest archive; do
+            grep -Fx -A1 "      url \"$repo/releases/download/$TAG/$archive\"" github-janitor.rb |
+              grep -Fx "      sha256 \"$digest\""
+          done < checksums.txt
+      - name: Check existing tap formula
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PAT: ${{ secrets.PAT }}
+          GH_TOKEN: ${{ secrets.PAT }}
+        run: |
+          gh api repos/mholtzscher/homebrew-tap/contents/Formula/github-janitor.rb --jq .sha > tap-sha
+          test -s tap-sha
+      - name: Attach verified assets and publish draft
+        working-directory: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+        shell: bash
+        run: |
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          gh release upload "$TAG" ./*.tar.gz checksums.txt
+          gh release edit "$TAG" --target "$RELEASE_SHA" --draft=false
+      - name: Update Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.PAT }}
+        run: |
+          gh api --method PUT repos/mholtzscher/homebrew-tap/contents/Formula/github-janitor.rb \
+            -f message="Update github-janitor to $TAG" \
+            -f sha="$(cat tap-sha)" \
+            -f content="$(base64 -w0 stage/github-janitor.rb)"

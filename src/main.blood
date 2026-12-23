@@ -1,0 +1,113 @@
+namespace janitor
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        std.sys.Process.ignore_sigpipe()
+        execute(std.os.args())
+    }
+}
+
+priv struct Diagnostic { message: str }
+
+priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+    dispatch(args) catch {
+        Diagnostic { message } => {
+            std.sys.Stdio.write_err_bytes_no_sigpipe(message) ?? ()
+            1
+        },
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln(janitor.report.output_failed())
+            1
+        },
+    }
+}
+
+// A closed reader discards output without cancelling the command.
+priv fn output(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(text) catch {
+        e => { if !(e.kind is .BrokenPipe) { fail e } },
+    }
+}
+
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, Diagnostic } {
+    let config_env = std.sys.Env.var("GITHUB_JANITOR_CONFIG")
+    let options = janitor.args.parse(args, move config_env, janitor.report.version()) catch {
+        janitor.args.Usage { message, code } => {
+            if code == 0 { output(message)? } else { std.sys.Stdio.write_err_bytes_no_sigpipe(message) ?? () }
+            return code
+        },
+    }
+    let plain = options.no_color || !std.sys.Stdio.is_tty(1) || !(std.sys.Env.var("NO_COLOR") ?? "").is_empty()
+    let command = options.command
+    match command {
+        .Init => {
+            janitor.config.init(options.path) catch {
+                e => {
+                    if e.kind is .Exists { fail Diagnostic { message: janitor.report.exists(options.path) } }
+                    fail Diagnostic { message: janitor.report.create_failed(options.path) }
+                },
+            }
+            output(janitor.report.created(options.path, plain))?
+        },
+        .Validate | .Plan | .DryRun | .Apply => return configured(options, plain)?,
+    }
+    0
+}
+
+priv fn load(path: str, command: janitor.args.Command) -> janitor.domain.Config needs { std.sys.Fs } fails { Diagnostic } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { fail Diagnostic { message: janitor.report.missing_file(command, path) } }
+            fail Diagnostic { message: janitor.report.read_failed(command, path) }
+        },
+        std.Malformed { .. } => fail Diagnostic { message: janitor.report.invalid_config(command, []) },
+    }
+    janitor.config.decode(text) catch {
+        e => fail Diagnostic { message: janitor.report.invalid_config(command, e.issues) },
+    }
+}
+
+priv fn identity() -> str needs { janitor.github.Identity } fails { Diagnostic } {
+    // The first request validates the token; the second obtains the displayed login.
+    janitor.github.Identity.authenticate() catch {
+        e => fail Diagnostic { message: janitor.report.authentication_failed(e) },
+    }
+    janitor.github.Identity.user() catch {
+        e => fail Diagnostic { message: janitor.report.user_failed(e) },
+    }
+}
+
+priv fn configured(options: janitor.args.Options, plain: bool) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, Diagnostic } {
+    let command = options.command
+    if command == .Validate { output(janitor.report.validating(plain))? }
+    let config = load(options.path, command)?
+    let count = config.repositories.len()
+    if command == .Validate { output(janitor.report.configured(count, plain))? }
+    let auth = credential(options.token) catch {
+        janitor.curl.Transport {} => fail Diagnostic { message: janitor.report.missing_token(command) },
+    }
+    let client = janitor.curl.client(move auth) catch {
+        janitor.curl.Transport {} => fail Diagnostic { message: janitor.report.authentication_failed(.Transport) },
+    }
+    let login = provide { janitor.github.Identity.Live(client) } { identity()? }
+    output(janitor.report.authenticated(command, login, plain))?
+    if command == .Validate { return 0 }
+    output(janitor.report.heading(command, count, plain))?
+    let outcomes = provide { janitor.github.Reader.Live(client) } {
+        if command == .Apply {
+            provide { janitor.github.Writer.Live(client) } { janitor.run.apply(config, options.concurrency) }
+        } else {
+            janitor.run.preview(config, options.concurrency)
+        }
+    }
+    output(janitor.report.results(command, outcomes, plain))?
+    0
+}
+
+priv fn credential(flag: Option<str>) -> janitor.curl.Credential needs { std.sys.Env } fails { janitor.curl.Transport } {
+    if flag is .Some(value) {
+        if !value.is_empty() { return janitor.curl.credential(value)? }
+    }
+    janitor.curl.credential(std.sys.Env.var("GITHUB_TOKEN") ?? "")?
+}

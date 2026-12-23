@@ -1,0 +1,170 @@
+namespace janitor
+
+test "configuration errors precede credentials and preserve rejected file" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let input = "repositories: [{owner: org, name: one}]\nsettings: {actions_secrets: null, extra: secret}\n"
+        std.sys.Env.Test.set("GITHUB_JANITOR_CONFIG", "input.yaml")
+        std.sys.write_text("input.yaml", input)?
+        assert execute(["apply"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "failed to load config: invalid configuration\n  unsupported: settings.actions_secrets\n  unsupported: settings.extra\n"
+        assert std.sys.Fs.read_text("input.yaml")? == input
+    }
+}
+
+test "apply dry run validates configuration before authentication" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, Offline, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        assert execute(["apply", "--dry-run"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == janitor.report.missing_file(.DryRun, "github-janitor.yaml")
+    }
+}
+
+test "tty color and explicit opt out on init" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.set_tty(true)
+        assert execute(["init"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == janitor.report.created("github-janitor.yaml", false)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert execute(["--no-color", "-c", "other.yaml", "init"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == janitor.report.created("other.yaml", true)
+    }
+}
+
+test "closed stdout ends quietly and full stdout fails" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        provide { std.sys.Stdio.BrokenPipe } { assert execute(["--version"]) == 0 }
+        provide { std.sys.Stdio.Full } { assert execute(["--version"]) == 1 }
+    }
+}
+
+// Every exchange looks up curl on PATH. Reject even the lookup.
+priv layer Offline: std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        assert name != "PATH"
+        if name == "GITHUB_TOKEN" { return .Some("dummy-token") }
+        .None
+    }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> {
+        assert name != "PATH"
+        .None
+    }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "offline" }
+}
+
+test "help apply cannot be turned into a write by a flag" {
+    for arg in ["help", "--help"] {
+        provide { std.tasks.PoolTasks, std.sys.MemFs, Offline, std.sys.Process.Test, std.sys.Stdio.Capture } {
+            let input = "repositories: [{owner: org, name: one}]\nsettings: {has_issues: true}\n"
+            assert janitor.config.decode(input)?.repositories.len() == 1
+            std.sys.write_text("github-janitor.yaml", input)?
+            let args: Vec<str> = [arg.clone(), "apply", "--help=false"]
+            if arg == "help" {
+                assert execute(args) == 2
+                assert std.sys.Stdio.Capture.stdout_text()? == ""
+                assert std.sys.Stdio.Capture.stderr_text()? == "error: invalid arguments\n\nUsage: github-janitor help [COMMAND]\n\nFor more information, try '--help'.\n"
+            } else {
+                assert execute(args) == 0
+                assert std.sys.Stdio.Capture.stdout_text()? == janitor.args_tests.expected_root_help()
+                assert std.sys.Stdio.Capture.stderr_text()? == ""
+            }
+        }
+    }
+}
+
+test "version exits before apply" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, Offline, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text("github-janitor.yaml", "repositories: [{owner: org, name: one}]\nsettings: {}\n")?
+        assert execute(["--version", "apply"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == janitor.report.version()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "tracked configuration rejected before curl lookup" {
+    let path = "github-janitor.yaml"
+    let input = provide { std.sys.Host } { std.sys.Fs.read(path)? }
+    provide { std.tasks.PoolTasks, std.sys.MemFs, Offline, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Fs.write(path, input)?
+        assert execute(["apply"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "failed to load config: invalid configuration\n  unsupported: settings.actions_secrets\n"
+        assert std.sys.Fs.read(path)? == input
+    }
+}
+
+test "closed stdout preserves usage and validation failures" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.BrokenPipe } {
+        assert execute(["--unknown"]) == 2
+        assert execute(["validate"]) == 1
+        std.sys.write_text("github-janitor.yaml", "repositories: [{owner: org, name: one}]\nsettings: {}\n")?
+        assert execute(["validate"]) == 1
+    }
+}
+
+test "attached token typo is redacted from usage" {
+    for arg in ["-tdummy-secret", "--tdummy-secret", "--tokendummy-secret"] {
+        provide { std.tasks.PoolTasks, std.sys.MemFs, Offline, std.sys.Process.Test, std.sys.Stdio.Capture } {
+            assert execute([arg.clone()]) == 2
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+            assert std.sys.Stdio.Capture.stderr_text()? == janitor.args_tests.expected_unknown_option()
+        }
+    }
+}
+
+priv fn authentication_redacted(n: u64) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("janitor-auth")?
+    defer dir.close_quiet()
+    let path = dir.path()
+    let program = dir.join("curl")?
+    let config = dir.join("input.yaml")?
+    std.sys.write_text(config, "repositories: [{owner: org, name: one}]\nsettings: {has_issues: true}\n")?
+    let marker = "synthetic-$n"
+    if !janitor.curl.install_fake_curl(program, marker)? { return false }
+    for flag in [true, false] {
+        provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+            std.sys.Env.Test.set("PATH", path)
+            std.sys.Env.Test.set("GITHUB_TOKEN", if flag { "decoy-$n" } else { "synthetic-$n" })
+            if std.sys.which("curl", .BinaryOnly) != .Some(program.clone()) { return false }
+            let args: Vec<str> = ["plan", "-c", config.clone()]
+            if flag { args.push("--token=$marker") }
+            // Only the expected bearer yields 302. A mismatch exits 92 (transport failure).
+            if execute(args) != 1 || !std.sys.Stdio.Capture.stdout_bytes().is_empty() { return false }
+            if std.sys.Stdio.Capture.stderr_text()? != "failed to authenticate: GitHub request failed: HTTP 302\n" {
+                return false
+            }
+        }
+    }
+    true
+}
+
+test "generated flag and environment credentials stay out of authentication errors" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        verify.property(seed: 948, trials: 4) { mut t =>
+            authentication_redacted(t.draw<u64>()) ?? false
+        }
+    }
+}
+
+test "validate reports configuration success before missing credentials" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text("github-janitor.yaml", "repositories: [{owner: org, name: one}]\nsettings: {}\n")?
+        assert execute(["validate"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "Validating configuration...\nConfiguration valid: 1 repositories configured\n\nValidating GitHub authentication...\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == janitor.report.missing_token(.Validate)
+    }
+}
+
+test "missing curl reports an authentication transport failure" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("GITHUB_TOKEN", "fixture")
+        std.sys.write_text("github-janitor.yaml", "repositories: [{owner: org, name: one}]\nsettings: {}\n")?
+        assert execute(["plan"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "failed to authenticate: GitHub transport failed\n"
+    }
+}

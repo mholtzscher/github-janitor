@@ -1,0 +1,226 @@
+namespace janitor.github
+
+pub service Identity {
+    fn authenticate() fails { janitor.domain.RequestError };
+    fn user() -> str fails { janitor.domain.RequestError };
+}
+
+pub shareable service Reader {
+    fn repository(repo: janitor.domain.Repo) -> Option<janitor.domain.Snapshot> fails { janitor.domain.Failure };
+    fn security(repo: janitor.domain.Repo) -> janitor.domain.Security fails { janitor.domain.Failure };
+}
+
+pub shareable service Writer {
+    fn edit(repo: janitor.domain.Repo, fields: janitor.domain.Desired) fails { janitor.domain.Failure };
+    fn set(repo: janitor.domain.Repo, toggle: janitor.domain.Toggle) fails { janitor.domain.Failure };
+}
+
+@derive(std.Json)
+priv struct Repository {
+    private: Option<bool>,
+    description: Option<str>,
+    allow_merge_commit: Option<bool>,
+    allow_squash_merge: Option<bool>,
+    allow_rebase_merge: Option<bool>,
+    delete_branch_on_merge: Option<bool>,
+    has_issues: Option<bool>,
+    has_projects: Option<bool>,
+    has_wiki: Option<bool>,
+    has_discussions: Option<bool>,
+    archived: Option<bool>,
+    allow_update_branch: Option<bool>,
+    web_commit_signoff_required: Option<bool>,
+    allow_forking: Option<bool>,
+    allow_auto_merge: Option<bool>,
+    homepage: Option<str>,
+    default_branch: Option<str>,
+    topics: Option<Vec<str>>,
+    squash_merge_commit_title: Option<str>,
+    squash_merge_commit_message: Option<str>,
+    merge_commit_title: Option<str>,
+    merge_commit_message: Option<str>,
+    has_pages: Option<bool>,
+}
+
+@derive(std.Json)
+priv struct User { login: Option<str> }
+
+@derive(Copy, std.Json)
+priv struct Fixes {
+    enabled: Option<bool>,
+    paused: Option<bool>,
+}
+
+priv fn decode<T: std.Json>(res: janitor.curl.Response) -> T fails { janitor.domain.RequestError } {
+    if res.status != 200 { fail .Http(res.status) }
+    std.json.decode_bytes<T>(res.body) catch { std.json.Bad { .. } => { fail .Decode } }
+}
+
+priv fn login(res: janitor.curl.Response) -> str fails { janitor.domain.RequestError } {
+    let user = decode<User>(res)?
+    let .Some(name) = user.login else { fail .Decode }
+    if name.trim().is_empty() { fail .Decode }
+    name
+}
+
+priv fn snapshot(res: janitor.curl.Response) -> Option<janitor.domain.Snapshot> fails { janitor.domain.RequestError } {
+    if res.status == 404 { return .None }
+    let r = decode<Repository>(res)?
+    .Some(janitor.domain.Snapshot {
+        has_pages: r.has_pages ?? false,
+        fields: janitor.domain.Observed {
+            visibility: if r.private ?? false { .Private } else { .Public },
+            description: r.description ?? "",
+            homepage: r.homepage ?? "",
+            default_branch: r.default_branch ?? "",
+            topics: r.topics ?? [],
+            allow_merge_commit: r.allow_merge_commit ?? false,
+            allow_squash_merge: r.allow_squash_merge ?? false,
+            allow_rebase_merge: r.allow_rebase_merge ?? false,
+            delete_branch_on_merge: r.delete_branch_on_merge ?? false,
+            has_issues: r.has_issues ?? false,
+            has_projects: r.has_projects ?? false,
+            has_wiki: r.has_wiki ?? false,
+            has_discussions: r.has_discussions ?? false,
+            archived: r.archived ?? false,
+            allow_update_branch: r.allow_update_branch ?? false,
+            web_commit_signoff_required: r.web_commit_signoff_required ?? false,
+            allow_forking: r.allow_forking ?? false,
+            allow_auto_merge: r.allow_auto_merge ?? false,
+            squash_merge_commit_title: r.squash_merge_commit_title ?? "",
+            squash_merge_commit_message: r.squash_merge_commit_message ?? "",
+            merge_commit_title: r.merge_commit_title ?? "",
+            merge_commit_message: r.merge_commit_message ?? "",
+        },
+    })
+}
+
+priv fn alerts_enabled(res: janitor.curl.Response) -> bool fails { janitor.domain.RequestError } {
+    match res.status {
+        204 => true,
+        404 => false,
+        _ => { fail .Http(res.status) },
+    }
+}
+
+priv fn security_state(alerts: bool, res: janitor.curl.Response) -> janitor.domain.Security fails { janitor.domain.RequestError } {
+    let fixes = decode<Fixes>(res)?
+    janitor.domain.Security { alerts, updates: fixes.enabled ?? false, paused: fixes.paused ?? false }
+}
+
+priv fn patch_body(f: janitor.domain.Desired) -> Vec<u8> {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_opt("allow_merge_commit", f.allow_merge_commit)
+    w.field_opt("allow_squash_merge", f.allow_squash_merge)
+    w.field_opt("allow_rebase_merge", f.allow_rebase_merge)
+    w.field_opt("delete_branch_on_merge", f.delete_branch_on_merge)
+    w.field_opt("has_issues", f.has_issues)
+    w.field_opt("has_projects", f.has_projects)
+    w.field_opt("has_wiki", f.has_wiki)
+    w.field_opt("has_discussions", f.has_discussions)
+    w.field_opt("archived", f.archived)
+    w.field_opt("allow_update_branch", f.allow_update_branch)
+    w.field_opt("web_commit_signoff_required", f.web_commit_signoff_required)
+    w.field_opt("allow_forking", f.allow_forking)
+    w.field_opt("allow_auto_merge", f.allow_auto_merge)
+    w.field_opt("description", f.description)
+    w.field_opt("homepage", f.homepage)
+    w.field_opt("default_branch", f.default_branch)
+    if f.topics is .Some(items) {
+        if !items.is_empty() { w.field("topics", items) }
+    }
+    w.field_opt("private", f.visibility.map { move v => v == .Private })
+    w.field_opt("squash_merge_commit_title", f.squash_merge_commit_title.map { move v => v.wire() })
+    w.field_opt("squash_merge_commit_message", f.squash_merge_commit_message.map { move v => v.wire() })
+    w.field_opt("merge_commit_title", f.merge_commit_title.map { move v => v.wire() })
+    w.field_opt("merge_commit_message", f.merge_commit_message.map { move v => v.wire() })
+    w.end_object()
+    std.bytes.Bytes.into_vec(w.finish_bytes())
+}
+
+priv fn segment(s: str) -> str fails { janitor.domain.RequestError } {
+    // curl normalizes whole dot segments before sending the request.
+    if s.is_empty() || s == "." || s == ".." { fail .Transport }
+    let out = ""
+    std.enc.push_percent(mut out, s, .Component)
+    out
+}
+
+priv fn path(repo: janitor.domain.Repo) -> str fails { janitor.domain.RequestError } {
+    "/repos/${segment(repo.owner)?}/${segment(repo.name)?}"
+}
+
+priv fn get(move target: str) -> janitor.curl.EncodedRequest {
+    janitor.curl.EncodedRequest { method: .Get, path: target }
+}
+
+priv fn user_request() -> janitor.curl.EncodedRequest { get("/user") }
+
+priv fn alerts_path(repo: janitor.domain.Repo) -> str fails { janitor.domain.RequestError } {
+    "${path(repo)?}/vulnerability-alerts"
+}
+
+priv fn updates_path(repo: janitor.domain.Repo) -> str fails { janitor.domain.RequestError } {
+    "${path(repo)?}/automated-security-fixes"
+}
+
+priv fn edit_request(repo: janitor.domain.Repo, fields: janitor.domain.Desired) -> janitor.curl.EncodedRequest fails { janitor.domain.RequestError } {
+    janitor.curl.EncodedRequest { method: .Patch, path: path(repo)?, body: .Some(patch_body(fields)) }
+}
+
+priv fn toggle_request(move target: str, enabled: bool) -> janitor.curl.EncodedRequest {
+    janitor.curl.EncodedRequest { method: if enabled { .Put } else { .Delete }, path: target }
+}
+
+priv fn set_request(repo: janitor.domain.Repo, toggle: janitor.domain.Toggle) -> janitor.curl.EncodedRequest fails { janitor.domain.RequestError } {
+    match toggle {
+        .Alerts(on) => toggle_request(alerts_path(repo)?, on),
+        .Updates(on) => toggle_request(updates_path(repo)?, on),
+    }
+}
+
+priv fn send(req: janitor.curl.EncodedRequest, client: janitor.curl.Client) -> janitor.curl.Response needs { std.sys.Process } fails { janitor.domain.RequestError } {
+    janitor.curl.exchange(req, client) catch { janitor.curl.Transport {} => { fail .Transport } }
+}
+
+pub layer Identity.Live(client: janitor.curl.Client): Identity needs { std.sys.Process } {
+    fn authenticate() fails { janitor.domain.RequestError } {
+        // A successful authentication probe can omit the login.
+        let _ = decode<User>(send(user_request(), client)?)?
+    }
+    fn user() -> str fails { janitor.domain.RequestError } {
+        login(send(user_request(), client)?)?
+    }
+}
+
+pub layer Reader.Live(client: janitor.curl.Client): Reader needs { std.sys.Process } {
+    fn repository(repo: janitor.domain.Repo) -> Option<janitor.domain.Snapshot> fails { janitor.domain.Failure } {
+        try {
+            snapshot(send(get(path(repo)?), client)?)?
+        } catch { e => { fail .Request(.Repository, e) } }
+    }
+    fn security(repo: janitor.domain.Repo) -> janitor.domain.Security fails { janitor.domain.Failure } {
+        let alerts = try {
+            alerts_enabled(send(get(alerts_path(repo)?), client)?)?
+        } catch { e => { fail .Request(.Alerts, e) } }
+        try {
+            security_state(alerts, send(get(updates_path(repo)?), client)?)?
+        } catch { e => { fail .Request(.Updates, e) } }
+    }
+}
+
+pub layer Writer.Live(client: janitor.curl.Client): Writer needs { std.sys.Process } {
+    fn edit(repo: janitor.domain.Repo, fields: janitor.domain.Desired) fails { janitor.domain.Failure } {
+        try {
+            let res = send(edit_request(repo, fields)?, client)?
+            let _ = decode<Repository>(res)?
+        } catch { e => { fail .Request(.Edit, e) } }
+    }
+    fn set(repo: janitor.domain.Repo, toggle: janitor.domain.Toggle) fails { janitor.domain.Failure } {
+        try {
+            let res = send(set_request(repo, toggle)?, client)?
+            if res.status != 204 { fail janitor.domain.RequestError.Http(res.status) }
+        } catch { e => { fail .Request(.Set(toggle), e) } }
+    }
+}

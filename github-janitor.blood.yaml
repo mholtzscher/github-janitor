@@ -1,0 +1,66 @@
+repositories:
+  - owner: mholtzscher
+    name: aerospace-utils
+  - owner: mholtzscher
+    name: melt
+  - owner: mholtzscher
+    name: homebrew-tap
+  - owner: mholtzscher
+    name: github-janitor
+  - owner: mholtzscher
+    name: kcwater-ha
+  - owner: mholtzscher
+    name: agent-artifacts
+  - owner: mholtzscher
+    name: hearth
+  - owner: mholtzscher
+    name: pi-extensions
+  - owner: mholtzscher
+    name: herdr-worktree-picker
+  - owner: mholtzscher
+    name: herdr-focus-or-tab
+
+settings:
+  # Merge methods
+  allow_merge_commit: false
+  allow_squash_merge: true
+  allow_rebase_merge: true
+  delete_branch_on_merge: true
+
+  # Merge commit messages (GitHub API values)
+  # squash_merge_commit_title: PR_TITLE
+  # squash_merge_commit_message: PR_BODY
+  # merge_commit_title: PR_TITLE
+  # merge_commit_message: PR_BODY
+
+  # Repository visibility
+  # visibility: public
+
+  # Repository features
+  has_issues: true
+  has_projects: false
+  has_wiki: false
+  has_discussions: false
+
+  # Additional settings
+  archived: false
+  # allow_update_branch: true
+  # web_commit_signoff_required: false
+  # allow_forking: true
+
+  # Repository metadata
+  # description: ""
+  # homepage: ""
+  # topics: []
+
+  # Repository settings
+  default_branch: "main"
+  allow_auto_merge: false
+
+  # GitHub Pages (tracks status; enabling requires manual configuration)
+  github_pages:
+    enabled: false
+
+  security:
+    dependabot_alerts: true
+    dependabot_security_updates: true

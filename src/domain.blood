@@ -1,0 +1,321 @@
+namespace janitor.domain
+
+@derive(Eq)
+pub struct Repo {
+    pub owner: str,
+    pub name: str,
+}
+
+@derive(Eq)
+pub struct Config {
+    pub repositories: Vec<Repo>,
+    pub settings: Settings,
+}
+
+@derive(Copy, Eq)
+pub enum IssueKind { Unknown, Duplicate, Missing, Invalid }
+
+@derive(Eq)
+pub struct Issue {
+    pub path: str,
+    pub kind: IssueKind,
+}
+
+@derive(Eq)
+pub struct Settings {
+    pub fields: Desired = Desired {},
+    pub security: Option<SecurityGoal> = .None,
+    pub pages: Option<bool> = .None,
+}
+
+@derive(Copy, Eq)
+pub enum SecurityGoal {
+    EnableUpdates,
+    Configure { alerts: Option<bool>, disable_updates: bool },
+}
+
+pub fn SecurityGoal.from_options(alerts: Option<bool>, updates: Option<bool>) -> Option<SecurityGoal> {
+    if updates == .Some(true) {
+        if alerts != .Some(true) { return .None }
+        return .Some(.EnableUpdates)
+    }
+    .Some(.Configure { alerts, disable_updates: updates == .Some(false) })
+}
+
+@derive(Copy, Eq)
+pub struct Security {
+    pub alerts: bool,
+    pub updates: bool,
+    pub paused: bool,
+}
+
+@derive(Copy, Eq)
+pub enum Visibility {
+    Public,
+    Private,
+}
+
+pub fn Visibility.wire(value: Visibility) -> str {
+    match value {
+        .Public => "public",
+        .Private => "private",
+    }
+}
+
+pub fn Visibility.parse(value: str) -> Option<Visibility> {
+    match value {
+        "public" => .Some(.Public),
+        "private" => .Some(.Private),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum SquashTitle {
+    PrTitle,
+    CommitOrPrTitle,
+}
+
+pub fn SquashTitle.wire(value: SquashTitle) -> str {
+    match value {
+        .PrTitle => "PR_TITLE",
+        .CommitOrPrTitle => "COMMIT_OR_PR_TITLE",
+    }
+}
+
+pub fn SquashTitle.parse(value: str) -> Option<SquashTitle> {
+    match value {
+        "PR_TITLE" => .Some(.PrTitle),
+        "COMMIT_OR_PR_TITLE" => .Some(.CommitOrPrTitle),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum SquashMessage {
+    PrBody,
+    CommitMessages,
+    Blank,
+}
+
+pub fn SquashMessage.wire(value: SquashMessage) -> str {
+    match value {
+        .PrBody => "PR_BODY",
+        .CommitMessages => "COMMIT_MESSAGES",
+        .Blank => "BLANK",
+    }
+}
+
+pub fn SquashMessage.parse(value: str) -> Option<SquashMessage> {
+    match value {
+        "PR_BODY" => .Some(.PrBody),
+        "COMMIT_MESSAGES" => .Some(.CommitMessages),
+        "BLANK" => .Some(.Blank),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum MergeTitle {
+    PrTitle,
+    MergeMessage,
+}
+
+pub fn MergeTitle.wire(value: MergeTitle) -> str {
+    match value {
+        .PrTitle => "PR_TITLE",
+        .MergeMessage => "MERGE_MESSAGE",
+    }
+}
+
+pub fn MergeTitle.parse(value: str) -> Option<MergeTitle> {
+    match value {
+        "PR_TITLE" => .Some(.PrTitle),
+        "MERGE_MESSAGE" => .Some(.MergeMessage),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum MergeMessage {
+    PrBody,
+    PrTitle,
+    Blank,
+}
+
+pub fn MergeMessage.wire(value: MergeMessage) -> str {
+    match value {
+        .PrBody => "PR_BODY",
+        .PrTitle => "PR_TITLE",
+        .Blank => "BLANK",
+    }
+}
+
+pub fn MergeMessage.parse(value: str) -> Option<MergeMessage> {
+    match value {
+        "PR_BODY" => .Some(.PrBody),
+        "PR_TITLE" => .Some(.PrTitle),
+        "BLANK" => .Some(.Blank),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum FlagKey {
+    AllowMergeCommit,
+    AllowSquashMerge,
+    AllowRebaseMerge,
+    DeleteBranchOnMerge,
+    HasIssues,
+    HasProjects,
+    HasWiki,
+    HasDiscussions,
+    Archived,
+    AllowUpdateBranch,
+    WebCommitSignoffRequired,
+    AllowForking,
+    AllowAutoMerge,
+}
+
+pub fn FlagKey.name(value: FlagKey) -> str {
+    match value {
+        .AllowMergeCommit => "allow_merge_commit",
+        .AllowSquashMerge => "allow_squash_merge",
+        .AllowRebaseMerge => "allow_rebase_merge",
+        .DeleteBranchOnMerge => "delete_branch_on_merge",
+        .HasIssues => "has_issues",
+        .HasProjects => "has_projects",
+        .HasWiki => "has_wiki",
+        .HasDiscussions => "has_discussions",
+        .Archived => "archived",
+        .AllowUpdateBranch => "allow_update_branch",
+        .WebCommitSignoffRequired => "web_commit_signoff_required",
+        .AllowForking => "allow_forking",
+        .AllowAutoMerge => "allow_auto_merge",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum TextKey {
+    Description,
+    Homepage,
+    DefaultBranch,
+    SquashMergeCommitTitle,
+    SquashMergeCommitMessage,
+    MergeCommitTitle,
+    MergeCommitMessage,
+}
+
+pub fn TextKey.name(value: TextKey) -> str {
+    match value {
+        .Description => "description",
+        .Homepage => "homepage",
+        .DefaultBranch => "default_branch",
+        .SquashMergeCommitTitle => "squash_merge_commit_title",
+        .SquashMergeCommitMessage => "squash_merge_commit_message",
+        .MergeCommitTitle => "merge_commit_title",
+        .MergeCommitMessage => "merge_commit_message",
+    }
+}
+
+@derive(Eq)
+pub struct Desired {
+    pub allow_merge_commit: Option<bool> = .None,
+    pub allow_squash_merge: Option<bool> = .None,
+    pub allow_rebase_merge: Option<bool> = .None,
+    pub delete_branch_on_merge: Option<bool> = .None,
+    pub has_issues: Option<bool> = .None,
+    pub has_projects: Option<bool> = .None,
+    pub has_wiki: Option<bool> = .None,
+    pub has_discussions: Option<bool> = .None,
+    pub archived: Option<bool> = .None,
+    pub allow_update_branch: Option<bool> = .None,
+    pub web_commit_signoff_required: Option<bool> = .None,
+    pub allow_forking: Option<bool> = .None,
+    pub allow_auto_merge: Option<bool> = .None,
+    pub description: Option<str> = .None,
+    pub homepage: Option<str> = .None,
+    pub default_branch: Option<str> = .None,
+    pub topics: Option<Vec<str>> = .None,
+    pub visibility: Option<Visibility> = .None,
+    pub squash_merge_commit_title: Option<SquashTitle> = .None,
+    pub squash_merge_commit_message: Option<SquashMessage> = .None,
+    pub merge_commit_title: Option<MergeTitle> = .None,
+    pub merge_commit_message: Option<MergeMessage> = .None,
+}
+
+@derive(Eq)
+pub struct Observed {
+    pub allow_merge_commit: bool = false,
+    pub allow_squash_merge: bool = false,
+    pub allow_rebase_merge: bool = false,
+    pub delete_branch_on_merge: bool = false,
+    pub has_issues: bool = false,
+    pub has_projects: bool = false,
+    pub has_wiki: bool = false,
+    pub has_discussions: bool = false,
+    pub archived: bool = false,
+    pub allow_update_branch: bool = false,
+    pub web_commit_signoff_required: bool = false,
+    pub allow_forking: bool = false,
+    pub allow_auto_merge: bool = false,
+    pub description: str = "",
+    pub homepage: str = "",
+    pub default_branch: str = "",
+    pub topics: Vec<str> = [],
+    pub visibility: Visibility = .Public,
+    pub squash_merge_commit_title: str = "",
+    pub squash_merge_commit_message: str = "",
+    pub merge_commit_title: str = "",
+    pub merge_commit_message: str = "",
+}
+
+@derive(Eq)
+pub struct Snapshot {
+    pub fields: Observed = Observed {},
+    pub has_pages: bool = false,
+}
+
+@derive(Copy, Eq)
+pub enum Toggle { Alerts(bool), Updates(bool) }
+
+@derive(Eq)
+pub enum Change {
+    Flag(FlagKey, bool, bool),
+    Text(TextKey, str, str),
+    Topics(Vec<str>, Vec<str>),
+    Visibility(Visibility, Visibility),
+    Alerts(bool, bool),
+    Updates(bool, bool),
+    Pages(bool, bool),
+}
+
+@derive(Eq)
+pub struct SecurityPlan {
+    pub changes: Vec<Change> = [],
+    pub toggles: Vec<Toggle> = [],
+}
+
+@derive(Copy, Eq)
+pub enum Operation { Repository, Edit, Alerts, Updates, Set(Toggle) }
+
+@derive(Copy, Eq)
+pub enum RequestError {
+    Transport,
+    Http(u16),
+    Decode,
+}
+
+@derive(Copy, Eq)
+pub enum Failure {
+    Request(Operation, RequestError),
+    ManualPages,
+}
+
+@derive(Eq)
+pub enum Outcome {
+    Missing(Repo),
+    Unchanged(Repo),
+    Changed(Repo, Vec<Change>),
+    Failed(Repo, Failure, Vec<Change>),
+}

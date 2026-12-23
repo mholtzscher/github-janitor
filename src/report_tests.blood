@@ -1,0 +1,67 @@
+namespace janitor.report
+
+test "version line" {
+    assert janitor.report.version() == "github-janitor version ${release()}\n"
+}
+
+test "validate transcript" {
+    let out = janitor.report.validating(true)
+    out.push(janitor.report.configured(1, true))
+    out.push(janitor.report.authenticated(.Validate, "fixture-user", true))
+    assert out == "Validating configuration...\nConfiguration valid: 1 repositories configured\n\nValidating GitHub authentication...\nAuthentication valid: authenticated as fixture-user (token from: --token flag)\n\nAll validations passed!\n"
+}
+
+priv fn render(command: janitor.args.Command, outcomes: Vec<janitor.domain.Outcome>, no_color: bool) -> str {
+    let out = janitor.report.heading(command, outcomes.len(), no_color)
+    out.push(janitor.report.results(command, outcomes, no_color))
+    out
+}
+
+test "batch modes and spacing" {
+    let repo = janitor.domain.Repo { owner: "fixture", name: "one" }
+    let batch: Vec<janitor.domain.Outcome> = [.Changed(repo, [.Flag(.HasWiki, false, true), .Topics([], ["one", "two"]), .Visibility(.Public, .Private), .Text(.Description, "", "x"), .Alerts(false, true), .Updates(true, false)])]
+    let plan = render(.Plan, batch, true)
+    assert plan == "Mode: DRY-RUN (preview only)\nRepositories: 1\n\n\n============================================================\nPLAN RESULTS\n============================================================\n\n✓ fixture/one\n   has_wiki: false →  true\n   topics: [] →  [one two]\n   visibility: public →  private\n   description:  →  x\n   security.dependabot_alerts: false →  true\n   security.dependabot_security_updates: true →  false\n\n============================================================\n"
+    assert render(.DryRun, batch, true) == plan.replace("PLAN RESULTS", "APPLY RESULTS").replace("→  ", "→ ")
+    assert janitor.report.heading(.Apply, 1, true) == "Mode: APPLYING\nRepositories: 1\n\n"
+    assert render(.Plan, batch, false).contains("\x1b[36mhas_wiki\x1b[0m")
+}
+
+test "errors and skips hide changes" {
+    let repo = janitor.domain.Repo { owner: "fixture", name: "one" }
+    let batch: Vec<janitor.domain.Outcome> = [
+        .Failed(repo, .ManualPages, [.Flag(.HasWiki, false, true)]),
+        .Missing(janitor.domain.Repo { owner: "fixture", name: "gone" }),
+        .Unchanged(janitor.domain.Repo { owner: "fixture", name: "same" }),
+    ]
+    let rule = "============================================================"
+    assert janitor.report.results(.Apply, batch, true) == "\n$rule\nAPPLY RESULTS\n$rule\n\n✗ fixture/one\n   Error: GitHub Pages must be configured manually (API limitation): visit https://github.com/fixture/one/settings/pages\n\n✓ fixture/gone\n   Skipped: repository does not exist\n\n✓ fixture/same\n\n$rule\n"
+}
+
+test "authentication failures retain request details" {
+    assert janitor.report.authentication_failed(.Http(403)) == "failed to authenticate: GitHub request failed: HTTP 403\n"
+    assert janitor.report.user_failed(.Decode) == "failed to get authenticated user: invalid GitHub JSON response\n"
+}
+
+test "config diagnostics" {
+    assert janitor.report.missing_file(.Plan, "github-janitor.yaml") == "failed to load config: failed to read config file: open github-janitor.yaml: no such file or directory\n"
+    assert janitor.report.exists("github-janitor.yaml") == "config file already exists: github-janitor.yaml\n"
+    let issue = janitor.domain.Issue { path: "settings.actions_secrets", kind: .Unknown }
+    assert janitor.report.invalid_config(.Validate, [issue]) == "configuration error: invalid configuration\n  unsupported: settings.actions_secrets\n"
+}
+
+test "operation context distinguishes reads, patches and toggle values" {
+    let repo = janitor.domain.Repo { owner: "org", name: "one" }
+    assert repository_failure(repo, .Request(.Repository, .Decode)) ==
+        "failed to get repository org/one: invalid GitHub JSON response"
+    assert repository_failure(repo, .Request(.Edit, .Http(500))) ==
+        "failed to update settings: failed to update repository org/one: GitHub request failed: HTTP 500"
+    assert repository_failure(repo, .Request(.Updates, .Transport)) ==
+        "failed to get dependabot security updates for org/one: GitHub transport failed"
+    assert repository_failure(repo, .Request(.Set(.Alerts(false)), .Http(403))) ==
+        "failed to set dependabot alerts=false for org/one: GitHub request failed: HTTP 403"
+    assert repository_failure(repo, .Request(.Alerts, .Transport)) ==
+        "failed to get dependabot alerts for org/one: GitHub transport failed"
+    assert repository_failure(repo, .Request(.Set(.Updates(true)), .Http(403))) ==
+        "failed to set dependabot security updates=true for org/one: GitHub request failed: HTTP 403"
+}

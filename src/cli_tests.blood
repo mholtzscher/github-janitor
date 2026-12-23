@@ -1,0 +1,218 @@
+namespace janitor.args_tests
+
+priv fn parse(argv: Vec<str>) -> janitor.args.Options fails { janitor.args.Usage } {
+    janitor.args.parse(argv, .None, "github-janitor version 1.2\n")?
+}
+
+priv fn stopped(argv: Vec<str>, code: u8) -> str {
+    let result = try parse(argv)
+    let .Err(u) = result else {
+        assert false
+        return ""
+    }
+    assert u.code == code
+    assert !u.message.contains("dummy")
+    u.message
+}
+
+test "global options on either side and last explicit value wins" {
+    let opts = janitor.args.parse(["--no-color", "-c", "first", "-t", "dummy", "validate", "--config=a=b", "--token=dummy-last"], .Some("ignored"), "v")?
+    assert opts.command == .Validate
+    assert opts.no_color
+    assert opts.path == "a=b"
+    assert opts.token == .Some("dummy-last")
+    let plan = janitor.args.parse(["plan", "--no-color"], .Some("env"), "v")?
+    assert plan.command == .Plan
+    assert plan.no_color
+    assert plan.path == "env"
+    assert plan.token is .None
+    let init = parse(["init"])?
+    assert init.command == .Init
+    assert init.path == "github-janitor.yaml"
+    let empty = janitor.args.parse(["-c=", "plan", "-t="], .Some("ignored"), "v")?
+    assert empty.path == ""
+    assert empty.token == .Some("")
+}
+
+test "only explicit valid false disables preview" {
+    assert parse(["apply", "--dry-run"])?.command == .DryRun
+    assert parse(["apply"])?.command == .Apply
+    assert parse(["-t", "dummy", "apply", "--dry-run", "-c", "a"])?.command == .DryRun
+    for value in ["1", "t", "T", "TRUE", "true", "True"] {
+        assert parse(["apply", "--dry-run=$value"])?.command == .DryRun
+    }
+    for value in ["0", "f", "F", "FALSE", "false", "False"] {
+        assert parse(["apply", "--dry-run=$value"])?.command == .Apply
+    }
+}
+
+test "invalid or swallowed safety flags never allow a write" {
+    let suffix = "\n\nUsage: github-janitor apply [OPTIONS]\n\nFor more information, try '--help'.\n"
+    assert stopped(["apply", "--dry-run", "false"], 2) == "error: unexpected argument$suffix"
+    assert stopped(["apply", "--dry-run", "--dry-run=false"], 2) == "error: duplicate option$suffix"
+    assert stopped(["apply", "-t", "--dry-run", "--token=dummy"], 2) == "error: ambiguous option value$suffix"
+    let cases: Vec<Vec<str>> = [
+        ["apply", "--dry-run=false", "--dry-run"], ["apply", "--dry-run", "--dry-run"],
+        ["apply", "--dry-run=0", "--dry-run=false"], ["apply", "--dry-run", "true"],
+        ["apply", "-c", "--dry-run=false", "--config=a"], ["apply", "-t", "--help", "-t=dummy"],
+        ["apply", "--dry-run", "false"], ["apply", "--dry-run=TrUe"], ["apply", "--dry-run="],
+        ["apply", "--dry-run", "--dry-run=false"], ["plan", "--dry-run"],
+        ["--dry-run", "apply"], ["apply", "plan"], ["apply", "--", "--dry-run"],
+        ["apply", "--token", "--dry-run"], ["apply", "--config", "--help"],
+        ["--token", "help", "apply"], ["apply", "-t", "--dry-run", "--token=dummy"],
+        ["apply", "--help=false"], ["apply", "-config"], ["apply", "-c", "-v"], ["apply", "-token", "h"],
+        ["apply", "-dry-run", "--dry-run=0"], ["apply", "-t", "--version"], ["apply", "-tdummy"],
+    ]
+    for argv in cases {
+        assert stopped(argv, 2).starts_with("error: ")
+    }
+}
+
+pub fn expected_root_help() -> str {
+    std.text.join([
+        "Synchronize GitHub repository settings across multiple repos",
+        "",
+        "Usage: github-janitor [OPTIONS] <COMMAND>",
+        "",
+        "Commands:",
+        "  apply     Apply settings to all configured repositories",
+        "  plan      Preview changes without applying them",
+        "  validate  Validate configuration and authentication",
+        "  init      Generate an example configuration file",
+        "  help, h   Print help for a command",
+        "",
+        "Options:",
+        "      --no-color       Disable colored output",
+        "  -c, --config <PATH>  Configuration file (GITHUB_JANITOR_CONFIG or github-janitor.yaml)",
+        "  -t, --token <TOKEN>  GitHub personal access token (overrides GITHUB_TOKEN)",
+        "  -h, --help           Print help",
+        "  -V, --version        Print version",
+        "",
+        "Run 'github-janitor --help-all' to include hidden options.",
+        "",
+    ], "\n")
+}
+
+pub fn expected_apply_help() -> str {
+    std.text.join([
+        "Apply settings to all configured repositories",
+        "",
+        "Usage: github-janitor apply [OPTIONS]",
+        "",
+        "Options:",
+        "      --dry-run          Preview changes without applying them (--dry-run=true or --dry-run=false)",
+        "      --concurrency <N>  Maximum concurrent repositories (1-64, default: 4)",
+        "  -h, --help             Print help",
+        "",
+        "Global Options:",
+        "      --no-color       Disable colored output",
+        "  -c, --config <PATH>  Configuration file (GITHUB_JANITOR_CONFIG or github-janitor.yaml)",
+        "  -t, --token <TOKEN>  GitHub personal access token (overrides GITHUB_TOKEN)",
+        "",
+        "Run 'github-janitor apply --help-all' to include hidden options.",
+        "",
+    ], "\n")
+}
+
+pub fn expected_unknown_option() -> str {
+    "error: unrecognized option\n\nUsage: github-janitor [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+}
+
+test "help and version are terminal" {
+    let root = stopped([], 0)
+    assert root == stopped(["--help"], 0)
+    assert root == stopped(["help"], 0)
+    assert root == expected_root_help()
+    assert stopped(["--help", "apply", "--help=false"], 0) == root
+    assert stopped(["help", "apply", "--help=false"], 2).starts_with("error: ")
+    let apply = stopped(["apply", "--help"], 0)
+    assert apply == stopped(["help", "apply"], 0)
+    assert apply == stopped(["h", "apply"], 0)
+    assert apply == expected_apply_help()
+    let plan = apply.replace("Apply settings to all configured repositories", "Preview changes without applying them")
+        .replace("github-janitor apply", "github-janitor plan")
+        .replace("      --dry-run          Preview changes without applying them (--dry-run=true or --dry-run=false)\n", "")
+    assert stopped(["plan", "--help"], 0) == plan
+    for arg in ["-v", "-V", "--version"] {
+        assert stopped([arg.clone()], 0) == "github-janitor version 1.2\n"
+        assert stopped(["apply", arg.clone()], 0) == "github-janitor version 1.2\n"
+    }
+}
+
+test "usage never echoes argv or attached credentials" {
+    let unknown = expected_unknown_option()
+    for arg in ["-tdummy", "--tdummy", "--tokendummy", "--dummy", "--unknown=dummy"] {
+        assert stopped([arg.clone()], 2) == unknown
+    }
+    let cases: Vec<Vec<str>> = [
+        ["dummy"], ["apply", "dummy"], ["help", "dummy"], ["--token=dummy", "--unknown"],
+        ["apply", "--dry-run=dummy"], ["apply", "--no-color=dummy"], ["--token"],
+    ]
+    for argv in cases {
+        assert stopped(argv, 2).starts_with("error: ")
+    }
+}
+
+test "explicit values preserve command names and option-like data" {
+    assert parse(["apply", "--config=help"])?.path == "help"
+    assert parse(["apply", "-c=h"])?.path == "h"
+    assert parse(["apply", "--config=-local.yaml"])?.path == "-local.yaml"
+    assert parse(["apply", "--token=--dry-run"])?.token == .Some("--dry-run")
+    for alias in ["-config", "--c"] {
+        assert parse(["$alias=a=b", "plan"])?.path == "a=b"
+        assert parse(["plan", alias.clone(), "x"])?.path == "x"
+    }
+    let opts = parse(["--t=dummy", "apply", "-token", "dummy-last", "-dry-run"])?
+    assert opts.token == .Some("dummy-last")
+    assert opts.command == .DryRun
+    assert parse(["apply", "-dry-run=F"])?.command == .Apply
+}
+
+test "no-color accepts legacy booleans and last occurrence wins" {
+    for value in ["1", "t", "T", "TRUE", "true", "True"] {
+        assert parse(["--no-color=false", "plan", "-no-color=$value"])?.no_color
+    }
+    for value in ["0", "f", "F", "FALSE", "false", "False"] {
+        assert !parse(["-no-color", "plan", "--no-color=$value"])?.no_color
+    }
+}
+
+test "terminal flags ignore malformed trailing aliases" {
+    for flag in ["--help", "-h", "--help-all", "--version", "-V", "-v"] {
+        let expected = stopped(["apply", flag.clone()], 0)
+        for bad in ["-tdummy", "-configdummy", "--dry-run=bad", "-no-color="] {
+            assert stopped(["apply", flag.clone(), bad.clone()], 0) == expected
+        }
+    }
+    for topic in ["help", "h"] {
+        assert stopped(["apply", topic.clone()], 0) == expected_apply_help()
+    }
+}
+
+priv fn option_error(cmd: str, reason: str) -> str {
+    let options = if cmd == "plan" || cmd == "apply" { " [OPTIONS]" } else { "" }
+    "error: $reason\n\nUsage: github-janitor $cmd$options\n\nFor more information, try '--help'.\n"
+}
+
+test "concurrency is bounded for plan and apply including previews" {
+    for cmd in ["plan", "apply"] {
+        assert parse([cmd.clone()])?.concurrency == 4
+        assert parse([cmd.clone(), "--concurrency", "1"])?.concurrency == 1
+        assert parse([cmd.clone(), "--concurrency=64"])?.concurrency == 64
+        for bad in ["0", "65"] {
+            assert stopped([cmd.clone(), "--concurrency=$bad"], 2) == option_error(cmd, "--concurrency must be between 1 and 64")
+        }
+        for bad in ["", "-1", "dummy", "1.5", "18446744073709551616"] {
+            assert stopped([cmd.clone(), "--concurrency=$bad"], 2) == option_error(cmd, "invalid arguments")
+        }
+        assert stopped([cmd.clone(), "--concurrency"], 2) == option_error(cmd, "missing option value")
+        assert stopped([cmd.clone(), "--concurrency=2", "--concurrency=3"], 2) == option_error(cmd, "duplicate option")
+    }
+    let preview = parse(["apply", "--concurrency", "8", "--dry-run"])?
+    assert preview.command == .DryRun
+    assert preview.concurrency == 8
+    assert stopped(["apply", "--concurrency", "--dry-run"], 2) == option_error("apply", "ambiguous option value")
+    for cmd in ["init", "validate"] {
+        assert stopped([cmd.clone(), "--concurrency=2"], 2) == option_error(cmd, "unrecognized option")
+    }
+}
