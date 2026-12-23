@@ -25,7 +25,7 @@ the Linux amd64 standard library workaround in `.blood/`.
 - `mise run check` runs `format`, `typecheck`, `lint`, `test` and `test:binary`.
   `format` checks LF, trailing whitespace and the final newline without editing.
 - `mise run verify` runs `test`, `test:seeds`, `test:fuzz`, `test:dev`,
-  `test:release`, `test:guard`, `test:asan` and `test:ubsan` serially.
+  `test:release` and `test:guard` serially.
   If blocked, run remaining supported tasks separately. Report failures,
   unsupported targets and skipped checks explicitly.
 

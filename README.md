@@ -130,5 +130,5 @@ reruns pure domain, planner and report tests on the VM. CLI tests use automatic
 engine selection because Blood’s CLI parser needs host effects. `mise run check`
 includes these tests, whitespace checks, type checking, lint, a build and
 offline binary tests with fake curl. `mise run verify` runs the
-extended VM, native and sanitizer matrix. See [AGENTS.md](AGENTS.md) for
+extended Blood VM and native tests, including `--guard`. See [AGENTS.md](AGENTS.md) for
 individual tasks and replay instructions.

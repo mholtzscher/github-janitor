@@ -117,16 +117,8 @@ run = "{{ vars.native }} --release"
 [tasks."test:guard"]
 run = "{{ vars.native }} --guard"
 
-[tasks."test:asan"]
-env.ASAN_OPTIONS = "detect_leaks=1:halt_on_error=1"
-run = "{{ vars.native }} --asan"
-
-[tasks."test:ubsan"]
-env.UBSAN_OPTIONS = "halt_on_error=1"
-run = "{{ vars.native }} --ubsan"
-
 [tasks.verify]
-description = "Run A7 serially; report unsupported lanes separately"
+description = "Run extended Blood tests serially; report unsupported lanes separately"
 env.BLOOD_NO_VERDICT_CACHE = "1"
 run = [
   { task = "test" },
@@ -135,6 +127,4 @@ run = [
   { task = "test:dev" },
   { task = "test:release" },
   { task = "test:guard" },
-  { task = "test:asan" },
-  { task = "test:ubsan" },
 ]

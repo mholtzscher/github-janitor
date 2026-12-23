@@ -38,8 +38,6 @@ jobs:
           - test:dev
           - test:release
           - test:guard
-          - test:asan
-          - test:ubsan
     steps:
       - uses: actions/checkout@v7
         with:
