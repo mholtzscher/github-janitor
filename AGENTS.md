@@ -10,7 +10,8 @@ settings are a regression case. Never execute its commands.
 
 ## Workflow
 
-Use `mise install` for Blood 0.0.19. Run tasks from the repository root.
+Run tasks from the repository root. Use `mise install` for Blood 0.0.19,
+then run `mise exec -- blood pkg fetch` to download the locked dependencies.
 Use `mise exec -- blood` for focused compiler commands. `mise.toml` configures
 the Linux amd64 standard library workaround in `.blood/`.
 

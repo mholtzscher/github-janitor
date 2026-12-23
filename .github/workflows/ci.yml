@@ -23,6 +23,7 @@ jobs:
           ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
       - uses: jdx/mise-action@v5
+      - run: mise exec -- blood pkg fetch
       - run: mise run check
 
   verify:
@@ -45,6 +46,7 @@ jobs:
           ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
       - uses: jdx/mise-action@v5
+      - run: mise exec -- blood pkg fetch
       - run: mise run "${{ matrix.task }}"
         env:
           BLOOD_NO_VERDICT_CACHE: "1"

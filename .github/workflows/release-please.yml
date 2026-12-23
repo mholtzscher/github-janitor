@@ -73,6 +73,7 @@ jobs:
             }
           fi
       - uses: jdx/mise-action@v5
+      - run: mise exec -- blood pkg fetch
       - name: Build and package
         run: |
           mise run check

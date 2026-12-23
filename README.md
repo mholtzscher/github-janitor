@@ -15,6 +15,7 @@ ca-certificates` on Debian/Ubuntu, or use the system curl on macOS).
 
 ```sh
 mise install
+mise exec -- blood pkg fetch
 mise run build
 ./github-janitor --help
 ```
