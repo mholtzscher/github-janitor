@@ -1,14 +1,12 @@
 namespace janitor;
 
-// After building ./github-janitor, run from the package root:
-// JANITOR_PYTHON="$(command -v python3)" BLOOD_NO_VERDICT_CACHE=1 blood test --tag replay --engine native --timeout 60
-// Use --skip-tag replay for pre-build tests.
+// From the package root, run: mise run test:binary
 @tag("replay")
 test "offline binary replay" {
     provide { std.sys.Host } {
         let root = std.sys.Env.var("JANITOR_REPLAY_ROOT") ?? (std.sys.Env.var("PWD") ?? "")
         assert root.starts_with("/") && !root.contains(":")
-        assert std.sys.Fs.exists("$root/test/fixtures/curl")?
+        assert std.sys.Fs.exists("$root/test/driver/curl")?
         assert std.sys.Fs.exists("$root/github-janitor")?
         let manifest = std.sys.Fs.read_text("$root/.github/.release-please-manifest.json")?
         let version = std.json.Cursor.new(manifest).field(".")?.as_str()?
@@ -26,29 +24,8 @@ test "offline binary replay" {
     }
 }
 
-@tag("replay")
-test "parallel binary replay" {
-    provide { std.sys.Host } {
-        let root = std.sys.Env.var("JANITOR_REPLAY_ROOT") ?? (std.sys.Env.var("PWD") ?? "")
-        let python = std.sys.Env.var("JANITOR_PYTHON") ?? "/usr/bin/python3"
-        assert root.starts_with("/") && python.starts_with("/")
-        let dir = std.r#test.TempDir.with_prefix("parallel")?
-        defer { dir.close_quiet() }
-        let cmd = std.sys.command(python)
-        cmd.args = ["-I", "-S", "$root/test/fixtures/parallel.py", "$root/github-janitor"]
-        cmd.cwd = dir.path().clone()
-        cmd.env = .Some([])
-        cmd.timeout_ns = 50000000000
-        let out = std.sys.Process.run_status(cmd)?
-        if !out.stderr.is_empty() { std.sys.Stdio.eprintln(out.stderr) }
-        std.r#test.assert_eq("parallel stderr", out.stderr, "")
-        std.r#test.assert_eq("parallel stdout", out.stdout, "")
-        std.r#test.assert_eq("parallel status", out.status, std.sys.Exit.Code(0))
-    }
-}
-
 priv fn replay_case(root: str, dir: std.r#test.TempDir, version: str, item: std.json.Cursor)
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.r#test.Asserts }
+    needs { std.sys.Fs, std.sys.Process, std.r#test.Asserts }
     fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let id = item.field("id")?.as_str()?
     let cmd = std.sys.command("$root/github-janitor")
@@ -59,7 +36,7 @@ priv fn replay_case(root: str, dir: std.r#test.TempDir, version: str, item: std.
     }
     cmd.cwd = dir.path().clone()
     cmd.timeout_ns = 10000000000
-    let env: Vec<str> = ["PATH=$root/test/fixtures"]
+    let env: Vec<str> = ["PATH=$root/test/driver"]
     let vars = item.field("env")?
     while vars.next_field()? is .Some(entry) {
         let key = entry.key_str()?
@@ -75,9 +52,6 @@ priv fn replay_case(root: str, dir: std.r#test.TempDir, version: str, item: std.
     // Unsupported configuration must now fail before the two original user reads.
     let http = if id == "unsupported" { std.json.Cursor.new("[]") } else { item.field("http")? }
     std.sys.write_text(dir.join(".http")?, std.text.from_utf8_slice(http.raw()?)?)?
-    let python = std.sys.Env.var("JANITOR_PYTHON") ?? "/usr/bin/python3"
-    assert python.starts_with("/")
-    std.sys.write_text(dir.join(".python")?, "$python\n")?
     std.sys.write_text(dir.join(".calls")?, "")?
     let out = std.sys.Process.run_status(cmd)?
     let calls = ""
@@ -93,7 +67,7 @@ priv fn replay_case(root: str, dir: std.r#test.TempDir, version: str, item: std.
     }
     std.r#test.assert_eq("$id status", out.status, std.sys.Exit.Code(status))
     let inputs = item.field("files")?
-    let entries: u64 = 3 // .http, .python and .calls
+    let entries: u64 = 2 // .http and .calls
     while inputs.next_field()? is .Some(entry) {
         let name = entry.key_str()?
         std.r#test.assert_eq("$id $name", std.sys.Fs.read_text(dir.join(name)?)?, entry.value.as_str()?)

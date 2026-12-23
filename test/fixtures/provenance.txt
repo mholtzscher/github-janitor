@@ -68,8 +68,9 @@ SHA-256:
 9d82b61f9f5ec8064de664b665171c6e78d38883699258c73062226760e3eb96  injection.diff
 
 Only mixed uses --concurrency 1 to preserve its global HTTP transcript.
-parallel.py is an independent synthetic replay. It runs the binary in an
-empty directory with a private fake curl, synthetic token and BLOOD_THREADS=8.
+The independent synthetic concurrency replay runs the binary in a fresh
+directory with a synthetic token and BLOOD_THREADS=8. Both the baseline and
+concurrency replays use the native fake curl built from test/driver.
 File barriers require overlapping plan and dry-run reads and apply writes.
 Timeouts only bound stalls. The event log checks repository lifetimes and
 request sequences; report order follows configuration even when B finishes

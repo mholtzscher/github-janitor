@@ -1,5 +1,8 @@
 # Binaries
 /github-janitor
+/test/driver/curl
+/test/driver/.blood/
+/test/driver/build/
 
 # Blood
 /.blood/

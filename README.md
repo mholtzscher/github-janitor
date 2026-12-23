@@ -9,7 +9,7 @@ The CLI never runs commands from YAML or resolves secret references.
 
 ## Build from source
 
-Use mise, Blood 0.0.19, Clang 16+ and Bash. Checks also require Python 3.
+Use mise, Blood 0.0.19, Clang 16+ and Bash.
 Install HTTPS-capable curl on `PATH` (for example, `sudo apt install curl
 ca-certificates` on Debian/Ubuntu, or use the system curl on macOS).
 
@@ -128,7 +128,8 @@ configuration and authentication failures exit 1. Both write diagnostics to stde
 `mise run test` uses automatic engine selection for non-replay tests, then
 reruns pure domain, planner and report tests on the VM. CLI tests use automatic
 engine selection because Blood’s CLI parser needs host effects. `mise run check`
-includes these tests, whitespace checks, type checking, lint, a build and
-offline binary tests with fake curl. `mise run verify` runs the
+includes these tests, type checking, lint and offline binary tests.
+`mise run test:binary` builds the CLI and a native fake curl from
+`test/driver`, a dependency-free Blood package. `mise run verify` runs the
 extended Blood VM and native tests, including `--guard`. See [AGENTS.md](AGENTS.md) for
 individual tasks and replay instructions.

@@ -1,0 +1,174 @@
+namespace fake
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run() ?? 1
+    }
+}
+
+// Reserve one call or append one complete event under an exclusive lock.
+priv fn append(path: str, line: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer { std.sys.Fs.close(move fd) ?? () }
+    std.sys.Fs.lock(fd, .Exclusive)?
+    let index = std.sys.Fs.size(fd)?
+    std.sys.Fs.write_all(fd, line)?
+    index
+}
+
+priv fn canonical(mut value: std.json.Cursor) -> str fails { std.json.Bad, std.Malformed } {
+    let parts: Vec<str> = []
+    match value.kind()? {
+        .Object => {
+            let fields: Map<str, str> = Map.new()
+            while value.next_field()? is .Some(field) {
+                let child = field.value
+                fields.insert(field.key_str()?, canonical(mut child)?)
+            }
+            fields.for_each { key, body => parts.push("${std.json.encode(key)}:$body") }
+            parts.sort()
+            "{${std.text.join(parts, ",")}}"
+        },
+        .Array => {
+            while value.next_elem()? is .Some(item) {
+                parts.push(canonical(mut item)?)
+            }
+            "[${std.text.join(parts, ",")}]"
+        },
+        .Str => std.json.encode(value.as_str()?),
+        _ => std.text.from_utf8_slice(value.raw()?)?,
+    }
+}
+
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let parallel = std.sys.Fs.exists("mode")?
+    // Mark rejected and unexpected invocations before any validation.
+    let index = if parallel { 0 } else { append(".calls", "!")? }
+    let args = std.os.args()
+    if args.len() < 3 || args[0] != "-q" || args[1] != "--config" || args[2] != "-" { return 1 }
+    for arg in args {
+        if arg.contains("dummy-") { return 1 }
+    }
+    let bytes = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut bytes)? > 0 {}
+    let lines = bytes.to_str()?.lines()
+    let urls: Vec<str> = []
+    let methods: Vec<str> = []
+    let auth: Vec<str> = []
+    let data: Vec<str> = []
+    for line in lines {
+        let at = line.find("=") catch { NotFound { .. } => { continue } }
+        let key = line[0..at].trim()
+        let raw = line[at + 1..line.len()].trim()
+        if !raw.starts_with("\"") || !raw.ends_with("\"") { continue }
+        let value = std.json.decode<str>(raw)?
+        match key {
+            "url" => urls.push(move value),
+            "request" => methods.push(move value),
+            "data-binary" => data.push(move value),
+            "header" => {
+                let lower = std.text.lower(value)
+                if lower.starts_with("authorization:") { auth.push(move lower) }
+            },
+            _ => (),
+        }
+    }
+    if urls.len() != 1 || methods.len() != 1 || auth.len() != 1 { return 1 }
+    if parallel {
+        if args.len() != 3 || !lines.contains("header = \"Authorization: Bearer dummy-parallel\"") { return 1 }
+        if lines[0] != "url = \"${urls[0]}\"" || lines[1] != "request = \"${methods[0]}\"" { return 1 }
+        return serve_parallel(urls[0], methods[0])?
+    }
+    if auth[0] != "authorization: bearer dummy-selected" { return 1 }
+    let script = std.sys.Fs.read_text(".http")?
+    let expected = std.json.Cursor.new(script).index(index)?
+    if urls[0] != "https://api.github.com${expected.field("path")?.as_str()?}" { return 1 }
+    if methods[0] != expected.field("method")?.as_str()? { return 1 }
+    let body = expected.field("body")?
+    if body.kind()? == .Null {
+        if !data.is_empty() { return 1 }
+    } else {
+        if data.len() != 1 { return 1 }
+        let actual = std.json.Cursor.new(data[0])
+        let .Some(doc) = actual.next_doc()? else { return 1 }
+        if canonical(mut doc)? != canonical(mut body)? || !actual.at_end() { return 1 }
+    }
+    let reply = expected.field("response")?
+    let output = "${reply.field("body")?.as_str()?}\n${reply.field("status")?.as_u64()?}"
+    let fd = std.sys.Fs.open(".calls", .ReadWrite)?
+    defer { std.sys.Fs.close(move fd) ?? () }
+    if std.sys.Fs.write_at(fd, index, "+")? != 1 { return 1 }
+    std.sys.Stdio.write_out(output)?
+    0
+}
+
+priv fn arrived(repo: str, width: u64, barrier: str) -> bool needs { std.sys.Fs, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed } {
+    let deadline = std.sys.Clock.now() + 8000000000
+    let last = if barrier == "PATCH" { "PUTautomated-security-fixes" } else { "GETautomated-security-fixes" }
+    let required = if repo == "org/a" {
+        "- org/b $last"
+    } else if repo == "org/d" && width == 2 && barrier == "PATCH" {
+        "- org/c PUTvulnerability-alerts"
+    } else { "" }
+    loop {
+        let events = std.sys.Fs.read_text("events")?.lines()
+        let count: u64 = 0
+        let ready = required.is_empty()
+        // Skip both authentication requests and their completions.
+        for i in 4..events.len() {
+            if events[i].starts_with("+ ") && events[i].ends_with(" $barrier") { count += 1 }
+            if events[i] == required { ready = true }
+        }
+        if count >= width && ready { return true }
+        if std.sys.Clock.now() >= deadline {
+            std.sys.write_text("timeout", "")?
+            return false
+        }
+        if std.sys.Fs.exists("timeout")? { return false }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}
+
+priv fn serve_parallel(url: str, method: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed } {
+    let repo = "user"
+    let step = method.clone()
+    if url != "https://api.github.com/user" {
+        if !url.starts_with("https://api.github.com/repos/") || url.contains("?") || url.contains("#") { return 1 }
+        let parts = url.split("/")
+        if parts.len() < 6 || parts.len() > 7 || parts[4].is_empty() || parts[5].is_empty() { return 1 }
+        repo = "${parts[4]}/${parts[5]}"
+        if parts.len() == 7 {
+            if parts[6] != "vulnerability-alerts" && parts[6] != "automated-security-fixes" { return 1 }
+            step.push(parts[6])
+        }
+    }
+    let mode = std.sys.Fs.read_text("mode")?.trim().split(" ")
+    if mode.len() != 2 { return 1 }
+    let width = std.num.parse_u64(mode[0]) ?? 0
+    let barrier = mode[1]
+    let reply = if repo == "user" {
+        "{\"login\":\"fixture\"}\n200"
+    } else if repo == "org/error" {
+        "{}\n403"
+    } else if step == "GETvulnerability-alerts" {
+        "{}\n404"
+    } else if step == "GETautomated-security-fixes" {
+        "{\"enabled\":false}\n200"
+    } else if repo == "org/c" && width != 1 && step == "PUTvulnerability-alerts" {
+        "{}\n403"
+    } else if method == "PUT" {
+        "\n204"
+    } else { "{}\n200" }
+    let event = "$repo $step\n"
+    let _ = append("events", "+ $event")?
+    if repo != "user" && width != 1 && step == barrier {
+        if !arrived(repo, width, barrier)? { return 1 }
+    }
+    std.sys.Stdio.write_out(reply)?
+    // A completion means the reply has already gone to the caller.
+    let _ = append("events", "- $event")?
+    0
+}

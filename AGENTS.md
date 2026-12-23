@@ -21,9 +21,12 @@ the Linux amd64 standard library workaround in `.blood/`.
   reruns pure domain, planner and report tests on the VM. Keep CLI tests in the automatic
   run because `cli.Command` reaches host effects. Trace a VM failure with
   `mise run test:replay -- TOKEN`. Retain minimized failures as regressions.
-- `mise run test:binary` builds and runs native replay tests with Python 3.
-- `mise run check` runs `format`, `typecheck`, `lint`, `test` and `test:binary`.
-  `format` checks LF, trailing whitespace and the final newline without editing.
+- `mise run test:binary` builds the CLI and the native fake curl in
+  `test/driver`, then runs offline replay tests. Keep this separate Blood
+  package dependency-free.
+- `mise run check` runs `typecheck`, `lint`, `test` and `test:binary`.
+  Disable verdict caching for binary tests because
+  they read files outside the compiler’s dependency graph.
 - `mise run verify` runs `test`, `test:seeds`, `test:fuzz`, `test:dev`,
   `test:release` and `test:guard` serially.
   If blocked, run remaining supported tasks separately. Report failures,

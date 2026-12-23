@@ -108,8 +108,7 @@ jobs:
           mkdir .github
           cp "$GITHUB_WORKSPACE/.github/.release-please-manifest.json" .github/
           export JANITOR_REPLAY_ROOT="$PWD"
-          JANITOR_PYTHON=$(command -v python3)
-          export JANITOR_PYTHON BLOOD_NO_VERDICT_CACHE=1
+          export BLOOD_NO_VERDICT_CACHE=1
           cd "$GITHUB_WORKSPACE"
           rm github-janitor # Fail if the replay harness ignores JANITOR_REPLAY_ROOT.
           # test:binary rebuilds. Run its native harness against the unpacked executable.

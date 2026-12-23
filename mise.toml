@@ -16,25 +16,9 @@ run = "blood check"
 [tasks.lint]
 run = "blood lint src"
 
-# Blood 0.0.19 has no fmt. Check LF, final newline and trailing whitespace.
-[tasks.format]
-alias = "fmt"
-run = '''
-python3 - <<'PY'
-from pathlib import Path
-import sys
-
-bad = False
-for path in [Path("package.blood"), *sorted(Path("src").rglob("*.blood"))]:
-    data = path.read_bytes()
-    lines = data.replace(b"\r\n", b"\n").split(b"\n")
-    clean = b"\n".join(line.rstrip(b" \t") for line in lines).rstrip(b"\n") + b"\n"
-    if clean != data:
-        print(f"{path}: check line endings, trailing whitespace and final newline", file=sys.stderr)
-        bad = True
-sys.exit(bad)
-PY
-'''
+[tasks."build:driver"]
+dir = "test/driver"
+run = "blood build -o curl"
 
 [tasks.test]
 run = [
@@ -43,16 +27,12 @@ run = [
 ]
 
 [tasks."test:binary"]
-depends = ["build"]
-run = '''
-python=$(command -v python3) || exit 1
-case "$python" in /*) ;; *) echo "Expected an absolute python3 path" >&2; exit 1 ;; esac
-JANITOR_PYTHON="$python" BLOOD_NO_VERDICT_CACHE=1 blood test --tag replay --engine native --timeout 60
-'''
+depends = ["build", "build:driver"]
+env.BLOOD_NO_VERDICT_CACHE = "1"
+run = "blood test --tag replay --engine native --timeout 60"
 
 [tasks.check]
 run = [
-  { task = "format" },
   { task = "typecheck" },
   { task = "lint" },
   { task = "test" },

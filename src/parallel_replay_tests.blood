@@ -1,0 +1,149 @@
+namespace janitor;
+
+@tag("replay")
+test "parallel binary replay" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("JANITOR_REPLAY_ROOT") ?? (std.sys.Env.var("PWD") ?? "")
+        assert root.starts_with("/") && !root.contains(":")
+        assert std.sys.Fs.exists("$root/test/driver/curl")?
+        assert std.sys.Fs.exists("$root/github-janitor")?
+        parallel_case(root, "apply", 0)?
+        parallel_case(root, "plan", 4)?
+        parallel_case(root, "apply", 2)?
+        parallel_case(root, "apply --dry-run", 2)?
+        parallel_case(root, "apply", 1)?
+    }
+}
+
+priv fn parallel_case(root: str, action: str, width: u64)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.r#test.Asserts }
+    fails { std.sys.IoError, std.Malformed, NotFound } {
+    let dir = std.r#test.TempDir.with_prefix("parallel")?
+    defer { dir.close_quiet() }
+    assert std.sys.Fs.list(dir.path())?.is_empty()
+    let repos: Vec<str> = ["org/a", "org/b", "org/c", "org/d", "org/e", "ORG/E", "org/error", "org/f"]
+    let config = "repositories:\n"
+    for repo in repos {
+        let parts = repo.split("/")
+        config.push("  - {owner: ${parts[0]}, name: ${parts[1]}}\n")
+    }
+    config.push("settings:\n  has_wiki: true\n")
+    config.push("  security: {dependabot_alerts: true, dependabot_security_updates: true}\n")
+    let apply = action == "apply"
+    let barrier = if apply { "PATCH" } else { "GET" }
+    std.sys.write_text(dir.join("github-janitor.yaml")?, config)?
+    std.sys.write_text(dir.join("events")?, "")?
+    std.sys.write_text(dir.join("mode")?, "$width $barrier")?
+    let cmd = std.sys.command("$root/github-janitor")
+    cmd.args = action.split(" ")
+    cmd.args.push("--no-color")
+    if width != 4 {
+        cmd.args.push("--concurrency")
+        cmd.args.push("$width")
+    }
+    cmd.cwd = dir.path().clone()
+    cmd.env = .Some(["PATH=$root/test/driver", "GITHUB_TOKEN=dummy-parallel", "BLOOD_THREADS=8"])
+    cmd.timeout_ns = 15000000000
+    let out = std.sys.Process.run_status(cmd)?
+    let events = std.sys.Fs.read_text(dir.join("events")?)?
+    assert !std.sys.Fs.exists(dir.join("timeout")?)?
+    let id = "$action width $width"
+    if width == 0 {
+        let usage = "error: --concurrency must be between 1 and 64\n\nUsage: github-janitor apply [OPTIONS]\n\nFor more information, try '--help'.\n"
+        std.r#test.assert_eq("$id status", out.status, std.sys.Exit.Code(2))
+        std.r#test.assert_eq("$id stdout", out.stdout, "")
+        std.r#test.assert_eq("$id stderr", out.stderr, usage)
+        std.r#test.assert_eq("$id events", events, "")
+        return
+    }
+    std.r#test.assert_eq("$id status", out.status, std.sys.Exit.Code(0))
+    std.r#test.assert_eq("$id stderr", out.stderr, "")
+    parallel_events(id, repos, events, apply, width)?
+    std.r#test.assert_eq("$id stdout", out.stdout, parallel_report(repos, action, width))
+}
+
+priv fn parallel_steps(repo: str, apply: bool, width: u64) -> Vec<str> {
+    let steps: Vec<str> = ["GET"]
+    if repo == "org/error" { return steps }
+    if apply { steps.push("PATCH") }
+    steps.push("GETvulnerability-alerts")
+    steps.push("GETautomated-security-fixes")
+    if apply {
+        steps.push("PUTvulnerability-alerts")
+        if repo != "org/c" || width == 1 { steps.push("PUTautomated-security-fixes") }
+    }
+    return steps
+}
+
+priv fn parallel_events(id: str, repos: Vec<str>, events: str, apply: bool, width: u64)
+    needs { std.r#test.Asserts } fails { NotFound } {
+    let auth = "+ user GET\n- user GET\n+ user GET\n- user GET\n"
+    assert events.starts_with(auth)
+    let requests = events[auth.len()..events.len()]
+    let active = Map.new<str, bool>()
+    let peak: u64 = 0
+    for event in requests.lines() {
+        let parts = event.split(" ")
+        assert parts.len() == 3
+        let repo = parts[1].clone()
+        assert repos.contains(repo)
+        let key = std.text.ascii_lower_str(repo)
+        if parts[0] == "+" && parts[2] == "GET" {
+            assert !active.contains(key)
+            active.insert(move key, true)
+            peak = std.num.max(peak, active.len())
+        } else if parts[0] == "-" {
+            let steps = parallel_steps(repo, apply, width)
+            if parts[2] == steps[steps.len() - 1] {
+                assert active.remove(key).is_some()
+            }
+        }
+    }
+    std.r#test.assert_eq("$id peak", peak, width)
+    assert active.len() == 0
+    let last = if apply { "PUTautomated-security-fixes" } else { "GETautomated-security-fixes" }
+    assert requests.find("- org/e $last\n")? < requests.find("+ ORG/E GET\n")?
+    if apply && width == 2 {
+        let failed = requests.find("- org/c PUTvulnerability-alerts\n")?
+        let patched = requests.find("- org/d PATCH\n")?
+        let completed = requests.find("- org/d PUTautomated-security-fixes\n")?
+        assert failed < patched && patched < completed && completed < requests.find("+ org/e GET\n")?
+    }
+    let serial = ""
+    for repo in repos {
+        let expected = ""
+        for step in parallel_steps(repo, apply, width) {
+            expected.push("+ $repo $step\n- $repo $step\n")
+        }
+        let actual = ""
+        for event in requests.lines() {
+            if event.contains(" $repo ") { actual.push("$event\n") }
+        }
+        std.r#test.assert_eq("$id $repo", actual, expected)
+        serial.push(expected)
+    }
+    if width == 1 { std.r#test.assert_eq("$id serial", requests, serial) }
+}
+
+priv fn parallel_report(repos: Vec<str>, action: str, width: u64) -> str {
+    let rule = "============================================================\n"
+    let mode = if action == "apply" { "APPLYING" } else { "DRY-RUN (preview only)" }
+    let title = if action == "plan" { "PLAN" } else { "APPLY" }
+    let value = if action == "plan" { " true" } else { "true" }
+    let expected = "Authenticated as: fixture (token from: --token flag)\n\n"
+    expected.push("Mode: $mode\nRepositories: ${repos.len()}\n\n\n$rule$title RESULTS\n$rule")
+    for repo in repos {
+        if repo == "org/error" {
+            expected.push("\n✗ $repo\n   Error: failed to get repository $repo: GitHub request failed: HTTP 403\n")
+        } else if repo == "org/c" && action == "apply" && width > 1 {
+            expected.push("\n✗ $repo\n   Error: failed to set dependabot alerts=true for $repo: GitHub request failed: HTTP 403\n")
+        } else {
+            expected.push("\n✓ $repo\n")
+            for field in ["has_wiki", "security.dependabot_alerts", "security.dependabot_security_updates"] {
+                expected.push("   $field: false → $value\n")
+            }
+        }
+    }
+    expected.push("\n$rule")
+    return expected
+}
