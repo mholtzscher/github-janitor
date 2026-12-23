@@ -1,0 +1,206 @@
+namespace janitor.github
+
+priv fn response(status: u16, body: str) -> janitor.curl.Response {
+    janitor.curl.Response { status, body: std.bytes.of_str(body) }
+}
+
+test "user requires a login and preserves HTTP failures" {
+    assert login(response(200, r#"{"login":"fixture-user","id":3}"#))? == "fixture-user"
+    assert (try login(response(401, "bad"))) is .Err(.Http(401))
+    for text in ["{}", "null", r#"{"login":null}"#, r#"{"login":" "}"#] {
+        assert (try login(response(200, text))) is .Err(.Decode)
+    }
+}
+
+test "repository defaults and error boundaries" {
+    assert snapshot(response(404, "bad"))? is .None
+    assert (try snapshot(response(503, "bad"))) is .Err(.Http(503))
+    for text in ["{}", r#"{"description":null,"has_wiki":null,"topics":null,"ignored":{"a":1}}"#] {
+        assert snapshot(response(200, text))? == .Some(janitor.domain.Snapshot {})
+    }
+    for text in ["", "{", "null", "{}{}", r#"{"has_issues":1}"#, r#"{"topics":[null]}"#] {
+        assert (try snapshot(response(200, text))) is .Err(.Decode)
+    }
+    let res = response(200, r#"{"has_pages":true,"private":true,"merge_commit_title":"NEW"}"#)
+    assert snapshot(res)? == .Some(janitor.domain.Snapshot {
+        has_pages: true,
+        fields: janitor.domain.Observed { visibility: .Private, merge_commit_title: "NEW" },
+    })
+}
+
+test "security distinguishes disabled alerts from failed fixes and paused updates" {
+    assert alerts_enabled(response(204, ""))?
+    assert !alerts_enabled(response(404, ""))?
+    assert (try alerts_enabled(response(403, ""))) is .Err(.Http(403))
+    assert (try security_state(false, response(404, ""))) is .Err(.Http(404))
+    assert (try security_state(false, response(200, "{"))) is .Err(.Decode)
+    assert security_state(true, response(200, r#"{"enabled":false,"paused":true}"#))? ==
+        janitor.domain.Security { alerts: true, updates: false, paused: true }
+}
+
+test "encode reserved delimiters and UTF-8 bytes in repository paths" {
+    let repo = janitor.domain.Repo { owner: "é +@", name: "a:b&c=d;🚀" }
+    assert path(repo)? == "/repos/%C3%A9%20%2B%40/a%3Ab%26c%3Dd%3B%F0%9F%9A%80"
+}
+
+test "encode each path segment and reject dot segments" {
+    let repo = janitor.domain.Repo { owner: "a/b", name: ".x_~-%2F?#☃\n" }
+    assert get(path(repo)?).path == "/repos/a%2Fb/.x_~-%252F%3F%23%E2%98%83%0A"
+    for s in ["", ".", ".."] {
+        assert (try segment(s)) is .Err(.Transport)
+    }
+}
+
+test "read and toggle endpoints" {
+    let repo = janitor.domain.Repo { owner: "fixture", name: "one" }
+    let user = user_request()
+    assert user.method is .Get
+    assert user.path == "/user"
+    assert user.body is .None
+    let alerts = get(alerts_path(repo)?)
+    let fixes = get(updates_path(repo)?)
+    assert alerts.path == "/repos/fixture/one/vulnerability-alerts"
+    assert fixes.path == "/repos/fixture/one/automated-security-fixes"
+    for on in [true, false] {
+        let a = set_request(repo, .Alerts(on))?
+        let u = set_request(repo, .Updates(on))?
+        assert a.path == alerts.path && u.path == fixes.path
+        assert a.body is .None && u.body is .None
+        if on {
+            assert a.method is .Put && u.method is .Put
+        } else {
+            assert a.method is .Delete && u.method is .Delete
+        }
+    }
+}
+
+test "patch sends explicit false and empty text without nulls or empty topics" {
+    let f = janitor.domain.Desired {
+        has_wiki: .Some(false), description: .Some(""), topics: .Some([]), visibility: .Some(.Public),
+    }
+    let repo = janitor.domain.Repo { owner: "fixture", name: "one" }
+    let req = edit_request(repo, f)?
+    assert req.method is .Patch
+    assert req.path == "/repos/fixture/one"
+    assert req.body == .Some(std.bytes.of_str(r#"{"has_wiki":false,"description":"","private":false}"#))
+}
+
+test "baseline apply maps all configured fields" {
+    let f = janitor.domain.Desired {
+        allow_merge_commit: .Some(false), allow_squash_merge: .Some(true), allow_rebase_merge: .Some(true),
+        delete_branch_on_merge: .Some(true), has_issues: .Some(true), has_projects: .Some(true),
+        has_wiki: .Some(true), has_discussions: .Some(true), archived: .Some(false),
+        allow_update_branch: .Some(true), web_commit_signoff_required: .Some(true),
+        allow_forking: .Some(true), allow_auto_merge: .Some(true), description: .Some("a \"quote\" ☃"),
+        homepage: .Some("https://example.invalid"), default_branch: .Some("trunk"),
+        topics: .Some(["one", "two"]), visibility: .Some(.Private),
+        squash_merge_commit_title: .Some(.PrTitle), squash_merge_commit_message: .Some(.PrBody),
+        merge_commit_title: .Some(.PrTitle), merge_commit_message: .Some(.Blank),
+    }
+    let body = patch_body(f)
+    let expected = janitor.domain.Observed {
+        allow_squash_merge: true, allow_rebase_merge: true, delete_branch_on_merge: true,
+        has_issues: true, has_projects: true, has_wiki: true, has_discussions: true,
+        allow_update_branch: true, web_commit_signoff_required: true, allow_forking: true,
+        allow_auto_merge: true, description: "a \"quote\" ☃", homepage: "https://example.invalid",
+        default_branch: "trunk", topics: ["one", "two"], visibility: .Private,
+        squash_merge_commit_title: "PR_TITLE", squash_merge_commit_message: "PR_BODY",
+        merge_commit_title: "PR_TITLE", merge_commit_message: "BLANK",
+    }
+    assert snapshot(janitor.curl.Response { status: 200, body })? ==
+        .Some(janitor.domain.Snapshot { fields: expected })
+}
+
+test "live identity reports transport failures without a reader" {
+    let auth = janitor.curl.fixture_client()?
+    provide { std.sys.Process.Test, Identity.Live(auth) } {
+        assert (try Identity.authenticate()) is .Err(.Transport)
+        assert (try Identity.user()) is .Err(.Transport)
+    }
+}
+
+test "live reader can be provided alone and invalid paths fail before exchange" {
+    let auth = janitor.curl.fixture_client()?
+    let repo = janitor.domain.Repo { owner: ".", name: "one" }
+    provide { std.sys.Process.Test, Reader.Live(auth) } {
+        assert (try Reader.repository(repo)) is .Err(.Request(.Repository, .Transport))
+    }
+}
+
+test "apply can provide both live services" {
+    let auth = janitor.curl.fixture_client()?
+    let repo = janitor.domain.Repo { owner: "fixture", name: ".." }
+    provide { std.sys.Process.Test, Reader.Live(auth), Writer.Live(auth) } {
+        assert (try Reader.security(repo)) is .Err(.Request(.Alerts, .Transport))
+        assert (try Writer.set(repo, .Updates(true))) is .Err(.Request(.Set(.Updates(true)), .Transport))
+        assert (try Writer.edit(repo, janitor.domain.Desired {})) is .Err(.Request(.Edit, .Transport))
+    }
+}
+
+priv fn sampled<T: std.Json>(mut expected: Vec<str>, key: str, present: bool, move value: T) -> Option<T> {
+    if !present { return .None }
+    expected.push("\"$key\":${std.json.encode(value)}")
+    .Some(value)
+}
+
+test "PATCH contains exactly the configured wire fields" (seed: u64) {
+    let proof = verify.check(seed: seed, trials: 64) { mut t =>
+        // Derive expected members from the draws before constructing the request.
+        let expected: Vec<str> = []
+        let f = janitor.domain.Desired {}
+        f.allow_merge_commit = sampled(mut expected, "allow_merge_commit", t.bool(), t.bool())
+        f.allow_squash_merge = sampled(mut expected, "allow_squash_merge", t.bool(), t.bool())
+        f.allow_rebase_merge = sampled(mut expected, "allow_rebase_merge", t.bool(), t.bool())
+        f.delete_branch_on_merge = sampled(mut expected, "delete_branch_on_merge", t.bool(), t.bool())
+        f.has_issues = sampled(mut expected, "has_issues", t.bool(), t.bool())
+        f.has_projects = sampled(mut expected, "has_projects", t.bool(), t.bool())
+        f.has_wiki = sampled(mut expected, "has_wiki", t.bool(), t.bool())
+        f.has_discussions = sampled(mut expected, "has_discussions", t.bool(), t.bool())
+        f.archived = sampled(mut expected, "archived", t.bool(), t.bool())
+        f.allow_update_branch = sampled(mut expected, "allow_update_branch", t.bool(), t.bool())
+        f.web_commit_signoff_required = sampled(mut expected, "web_commit_signoff_required", t.bool(), t.bool())
+        f.allow_forking = sampled(mut expected, "allow_forking", t.bool(), t.bool())
+        f.allow_auto_merge = sampled(mut expected, "allow_auto_merge", t.bool(), t.bool())
+        f.description = sampled(mut expected, "description", t.bool(), t.utf8(12))
+        f.homepage = sampled(mut expected, "homepage", t.bool(), t.utf8(12))
+        f.default_branch = sampled(mut expected, "default_branch", t.bool(), t.utf8(12))
+        if t.bool() {
+            let topics: Vec<str> = []
+            if t.bool() {
+                topics.push(t.utf8(12))
+                expected.push("\"topics\":${std.json.encode(topics)}")
+            }
+            f.topics = .Some(topics)
+        }
+        if t.bool() {
+            if t.bool() {
+                f.visibility = .Some(.Public)
+                expected.push("\"private\":false")
+            } else {
+                f.visibility = .Some(.Private)
+                expected.push("\"private\":true")
+            }
+        }
+        if t.bool() {
+            f.squash_merge_commit_title = .Some(.CommitOrPrTitle)
+            expected.push(r#""squash_merge_commit_title":"COMMIT_OR_PR_TITLE""#)
+        }
+        if t.bool() {
+            f.squash_merge_commit_message = .Some(.CommitMessages)
+            expected.push(r#""squash_merge_commit_message":"COMMIT_MESSAGES""#)
+        }
+        if t.bool() {
+            f.merge_commit_title = .Some(.MergeMessage)
+            expected.push(r#""merge_commit_title":"MERGE_MESSAGE""#)
+        }
+        if t.bool() {
+            f.merge_commit_message = .Some(.PrTitle)
+            expected.push(r#""merge_commit_message":"PR_TITLE""#)
+        }
+        let repo = janitor.domain.Repo { owner: "fixture", name: "one" }
+        let req = try edit_request(repo, f)
+        let members = std.text.join(expected, ",")
+        req is .Ok(r) && r.body == .Some(std.bytes.of_str("{$members}"))
+    }
+    assert proof is .Sampled { .. }
+}

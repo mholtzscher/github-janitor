@@ -1,0 +1,143 @@
+namespace janitor.config_tests
+
+priv const BASE: str = "repositories: [{owner: org, name: repo}]\nsettings:\n"
+
+priv fn problems(input: str) -> Vec<janitor.domain.Issue> {
+    match (try janitor.config.decode(input)) {
+        .Err(e) => e.issues,
+        _ => [],
+    }
+}
+
+test "exclusive example round trip" {
+    provide { std.sys.MemFs } {
+        let path = "example.yaml"
+        assert (try std.sys.Fs.read(path)).is_err()
+        assert (try janitor.config.init(path)).is_ok()
+        let example = std.sys.Fs.read_text(path) ?? ""
+        let .Ok(c) = (try janitor.config.decode(example)) else { assert false; return }
+        assert c.repositories == [janitor.domain.Repo { owner: "example", name: "my-repo" }]
+        assert c.settings.fields.has_wiki == .Some(false)
+        assert c.settings.fields.delete_branch_on_merge == .Some(true)
+        assert (try std.sys.write_text(path, "keep")).is_ok()
+        assert (try janitor.config.init(path)).is_err()
+        assert (std.sys.Fs.read_text(path) ?? "") == "keep"
+    }
+}
+
+test "unknown paths in document order without contents of rejected subtrees" {
+    let input = "extra: null\nrepositories:\n  - owner: org\n    name: repo\n    typo: 3\nsettings:\n  actions_secrets:\n    - command: DO_NOT_SHOW\n  security: {other: 1}\n  github_pages: {wrong: 2}\n  branch_protection: null\nlast: []"
+    let issues = problems(input)
+    let paths = ["extra", "repositories[0].typo", "settings.actions_secrets", "settings.security.other", "settings.github_pages.wrong", "settings.branch_protection", "last"]
+    assert issues.len() == paths.len()
+    for i in 0..paths.len() {
+        assert issues[i].kind == .Unknown
+        assert issues[i].path == paths[i]
+    }
+}
+
+test "bad documents and duplicate keys" {
+    for input in ["", "{}", "[]", "repositories: []", "repositories: x", "repositories: [{}]", "repositories: [{owner: '', name: org}]", "repositories: [{owner: org, name: 42}]", "repositories: [{owner: x, name: y}]\n---\n{}"] {
+        assert !problems(input).is_empty()
+    }
+    let issues = problems("${BASE}  has_wiki: true\n  'has_wiki': false")
+    assert issues == [janitor.domain.Issue { path: "settings.has_wiki", kind: .Duplicate }]
+}
+
+test "wrong types and enum spellings" {
+    for field in ["visibility: internal", "merge_commit_message: PR", "merge_commit_title: PR", "squash_merge_commit_message: PR", "squash_merge_commit_title: PR", "has_issues: 'false'", "archived: 'null'", "archived: ''", "visibility: 'null'", "topics: [repo, false]", "description: true", "description: 1.2", "homepage: []", "github_pages: true", "security: {dependabot_alerts: 1}"] {
+        let issues = problems("${BASE}  $field")
+        assert issues.len() == 1
+        assert issues[0].kind == .Invalid
+    }
+}
+
+test "null omits optional scalars only" {
+    let input = "${BASE}  archived: null\n  visibility: ~\n  description:\n  homepage: 'null'\n  github_pages: {enabled: null}\n  security: {dependabot_alerts: null}"
+    let .Ok(c) = (try janitor.config.decode(input)) else { assert false; return }
+    assert c.settings.fields.archived.is_none()
+    assert c.settings.fields.visibility.is_none()
+    assert c.settings.fields.description.is_none()
+    assert c.settings.fields.homepage == .Some("null")
+    assert c.settings.pages.is_none()
+    assert c.settings.security == .Some(.Configure { alerts: .None, disable_updates: false })
+    assert problems("repositories: [{owner: null, name: repo}]\nsettings: {}") == [janitor.domain.Issue { path: "repositories[0].owner", kind: .Invalid }]
+}
+
+test "explicit empty values and enabled dependabot" {
+    let input = "${BASE}  description: ''\n  homepage: 'false'\n  topics: []\n  github_pages: {enabled: false}\n  visibility: private\n  security: {dependabot_security_updates: true, dependabot_alerts: true}"
+    let .Ok(c) = (try janitor.config.decode(input)) else { assert false; return }
+    assert c.settings.fields.description == .Some("")
+    assert c.settings.fields.homepage == .Some("false")
+    assert c.settings.fields.topics == .Some([])
+    assert c.settings.fields.visibility == .Some(.Private)
+    assert c.settings.pages == .Some(false)
+    assert c.settings.security == .Some(.EnableUpdates)
+}
+
+priv fn security_matches(input: str, expected: Option<janitor.domain.SecurityGoal>) -> bool {
+    match (try janitor.config.decode(input)) {
+        .Ok(c) => expected.is_some() && c.settings.security == expected,
+        .Err(e) => expected.is_none() && e.issues == [
+            janitor.domain.Issue { path: "settings.security.dependabot_security_updates", kind: .Invalid },
+        ],
+    }
+}
+
+test "all nine combinations of omitted and explicit dependabot flags" {
+    let prefix = "${BASE}  security: "
+    assert security_matches("${prefix}{}", .Some(.Configure { alerts: .None, disable_updates: false }))
+    assert security_matches("${prefix}{dependabot_security_updates: false}", .Some(.Configure { alerts: .None, disable_updates: true }))
+    assert security_matches("${prefix}{dependabot_security_updates: true}", .None)
+    assert security_matches("${prefix}{dependabot_alerts: false}", .Some(.Configure { alerts: .Some(false), disable_updates: false }))
+    assert security_matches("${prefix}{dependabot_alerts: false, dependabot_security_updates: false}", .Some(.Configure { alerts: .Some(false), disable_updates: true }))
+    assert security_matches("${prefix}{dependabot_alerts: false, dependabot_security_updates: true}", .None)
+    assert security_matches("${prefix}{dependabot_alerts: true}", .Some(.Configure { alerts: .Some(true), disable_updates: false }))
+    assert security_matches("${prefix}{dependabot_alerts: true, dependabot_security_updates: false}", .Some(.Configure { alerts: .Some(true), disable_updates: true }))
+    assert security_matches("${prefix}{dependabot_alerts: true, dependabot_security_updates: true}", .Some(.EnableUpdates))
+}
+
+test "generated YAML accepts valid settings and diagnoses only paths for rejected values" (seed: u64) {
+    let proof = verify.check(seed: seed, trials: 96) { mut t =>
+        let secret = "synthetic-${t.draw<u64>()}"
+        let flag = t.draw<bool>()
+        let prefix = "${BASE}  description: $secret\n  "
+        match t.draw<u64>() % 7 {
+            0 => {
+                let start = if flag { "\"" } else { "[{key: " }
+                problems("${prefix}homepage: $start$secret") == [janitor.domain.Issue { path: "<document>", kind: .Invalid }]
+            },
+            1 => problems("${prefix}has_wiki: '$secret'") == [janitor.domain.Issue { path: "settings.has_wiki", kind: .Invalid }],
+            2 => problems("${prefix}security: null") == [janitor.domain.Issue { path: "settings.security", kind: .Invalid }],
+            3 => problems("${prefix}actions_secrets: [{command: $secret}]") == [janitor.domain.Issue { path: "settings.actions_secrets", kind: .Unknown }],
+            4 => problems("${prefix}'description': $secret") == [janitor.domain.Issue { path: "settings.description", kind: .Duplicate }],
+            5 => {
+                let alerts = if flag { "false" } else { "null" }
+                security_matches("${prefix}security: {dependabot_alerts: $alerts, dependabot_security_updates: true}", .None)
+            },
+            _ => {
+                let present = t.draw<bool>()
+                let wiki = if present { "has_wiki: $flag" } else if t.draw<bool>() { "has_wiki: null" } else { "" }
+                let expected: Option<bool> = if present { .Some(flag) } else { .None }
+                match (try janitor.config.decode("${prefix}$wiki")) {
+                    .Ok(c) => c.settings.fields.has_wiki == expected && c.settings.fields.description == .Some(secret),
+                    _ => false,
+                }
+            },
+        }
+    }
+    assert proof is .Sampled { .. }
+}
+
+test "quoted key cannot inject another diagnostic" {
+    let issues = problems("${BASE}  \"bad\\nkey\": hidden")
+    assert issues == [janitor.domain.Issue { path: "settings[\"bad\\nkey\"]", kind: .Unknown }]
+}
+
+test "empty and null rejected settings still count" {
+    let issues = problems("${BASE}  branch_protection: {}\n  actions_secrets: null")
+    assert issues == [
+        janitor.domain.Issue { path: "settings.branch_protection", kind: .Unknown },
+        janitor.domain.Issue { path: "settings.actions_secrets", kind: .Unknown },
+    ]
+}

@@ -1,0 +1,89 @@
+namespace janitor.domain
+
+priv fn flag(mut changes: Vec<Change>, key: FlagKey, goal: Option<bool>, old: bool) {
+    if goal is .Some(value) {
+        if value != old {
+            changes.push(.Flag(key, old, value))
+        }
+    }
+}
+
+priv fn text(mut changes: Vec<Change>, key: TextKey, goal: Option<str>, old: str) {
+    if goal is .Some(value) {
+        if value != old {
+            changes.push(.Text(key, old.clone(), value.clone()))
+        }
+    }
+}
+
+pub fn Desired.changes(goal: Desired, snapshot: Snapshot) -> Vec<Change> {
+    let changes: Vec<Change> = []
+    flag(mut changes, .AllowMergeCommit, goal.allow_merge_commit, snapshot.fields.allow_merge_commit)
+    flag(mut changes, .AllowSquashMerge, goal.allow_squash_merge, snapshot.fields.allow_squash_merge)
+    flag(mut changes, .AllowRebaseMerge, goal.allow_rebase_merge, snapshot.fields.allow_rebase_merge)
+    flag(mut changes, .DeleteBranchOnMerge, goal.delete_branch_on_merge, snapshot.fields.delete_branch_on_merge)
+    flag(mut changes, .HasIssues, goal.has_issues, snapshot.fields.has_issues)
+    flag(mut changes, .HasProjects, goal.has_projects, snapshot.fields.has_projects)
+    flag(mut changes, .HasWiki, goal.has_wiki, snapshot.fields.has_wiki)
+    flag(mut changes, .HasDiscussions, goal.has_discussions, snapshot.fields.has_discussions)
+    flag(mut changes, .Archived, goal.archived, snapshot.fields.archived)
+    flag(mut changes, .AllowUpdateBranch, goal.allow_update_branch, snapshot.fields.allow_update_branch)
+    flag(mut changes, .WebCommitSignoffRequired, goal.web_commit_signoff_required, snapshot.fields.web_commit_signoff_required)
+    flag(mut changes, .AllowForking, goal.allow_forking, snapshot.fields.allow_forking)
+    text(mut changes, .SquashMergeCommitTitle, goal.squash_merge_commit_title.map { move v => v.wire() }, snapshot.fields.squash_merge_commit_title)
+    text(mut changes, .SquashMergeCommitMessage, goal.squash_merge_commit_message.map { move v => v.wire() }, snapshot.fields.squash_merge_commit_message)
+    text(mut changes, .MergeCommitTitle, goal.merge_commit_title.map { move v => v.wire() }, snapshot.fields.merge_commit_title)
+    text(mut changes, .MergeCommitMessage, goal.merge_commit_message.map { move v => v.wire() }, snapshot.fields.merge_commit_message)
+    text(mut changes, .Description, goal.description, snapshot.fields.description)
+    text(mut changes, .Homepage, goal.homepage, snapshot.fields.homepage)
+
+    // The original comparison uses the empty patch, even on repeated runs.
+    if goal.topics is .Some(topics) {
+        if !topics.is_empty() {
+            changes.push(.Topics([], topics.clone()))
+        }
+    }
+    text(mut changes, .DefaultBranch, goal.default_branch, snapshot.fields.default_branch)
+    flag(mut changes, .AllowAutoMerge, goal.allow_auto_merge, snapshot.fields.allow_auto_merge)
+    if goal.visibility is .Some(value) {
+        if value != snapshot.fields.visibility {
+            changes.push(.Visibility(snapshot.fields.visibility, value))
+        }
+    }
+    changes
+}
+
+pub fn SecurityGoal.plan(goal: SecurityGoal, old: Security) -> SecurityPlan {
+    let plan = SecurityPlan {}
+    // Pausing fixes leaves their enabled state intact.
+    let (alerts, updates) = match goal {
+        .EnableUpdates => (true, true),
+        .Configure { alerts, disable_updates } => (alerts ?? old.alerts, old.updates && !disable_updates),
+    }
+    if alerts != old.alerts {
+        plan.changes.push(.Alerts(old.alerts, alerts))
+    }
+    if updates != old.updates {
+        plan.changes.push(.Updates(old.updates, updates))
+    }
+
+    if old.updates && !updates {
+        plan.toggles.push(.Updates(false))
+    }
+    if alerts != old.alerts {
+        plan.toggles.push(.Alerts(alerts))
+    }
+    if !old.updates && updates {
+        plan.toggles.push(.Updates(true))
+    }
+    plan
+}
+
+pub fn pages(goal: Option<bool>, snapshot: Snapshot) -> Option<Change> {
+    if goal is .Some(enabled) {
+        if enabled != snapshot.has_pages {
+            return .Some(.Pages(snapshot.has_pages, enabled))
+        }
+    }
+    .None
+}

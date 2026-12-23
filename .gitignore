@@ -1,15 +1,13 @@
 # Binaries
 /github-janitor
+/test/driver/curl
+/test/driver/.blood/
+/test/driver/build/
 
-# Go
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-*.test
-*.out
-vendor/
+# Blood
+/.blood/
+/build/
+/janitor
 
 # Local mise overrides
 mise.local.toml

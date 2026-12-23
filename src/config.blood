@@ -1,0 +1,222 @@
+namespace janitor.config
+
+pub struct InvalidConfig {
+    pub issues: Vec<janitor.domain.Issue>,
+}
+
+pub fn init(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+    let example = "repositories:\n  - owner: example\n    name: my-repo\nsettings:\n  delete_branch_on_merge: true\n  has_wiki: false\n"
+    std.sys.Fs.write_all(fd, example) catch {
+        e => {
+            std.sys.Fs.close_quiet(move fd)
+            fail e
+        },
+    }
+    std.sys.Fs.close(move fd)?
+}
+
+priv struct Issues {
+    items: Vec<janitor.domain.Issue> = [],
+}
+
+priv fn Issues.add(mut issues: Issues, path: str, kind: janitor.domain.IssueKind) {
+    issues.items.push(janitor.domain.Issue { path: path.clone(), kind: kind })
+}
+
+priv fn malformed() -> InvalidConfig {
+    InvalidConfig { issues: [janitor.domain.Issue { path: "<document>", kind: .Invalid }] }
+}
+
+priv fn text(doc: yaml.Doc, id: yaml.NodeId) -> Option<str> {
+    if doc.tag(id).is_some() || doc.is_null(id) || doc.as_bool(id).is_some()
+        || doc.as_i64(id).is_some() || doc.as_u64(id).is_some() || doc.as_f64(id).is_some() {
+        return .None
+    }
+    doc.as_str(id)
+}
+
+// Keep simple paths readable and quote keys containing separators or control bytes.
+priv fn child_path(prefix: str, key: str) -> str {
+    let simple = !key.is_empty()
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '-') {
+            simple = false
+            break
+        }
+    }
+    if !simple { return "${prefix}[${std.json.encode(key)}]" }
+    if prefix == "" { key.clone() } else { "$prefix.$key" }
+}
+
+priv struct Entry {
+    key: str,
+    path: str,
+    value: yaml.NodeId,
+}
+
+priv fn mapping(doc: yaml.Doc, id: yaml.NodeId, prefix: str, mut issues: Issues) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    if doc.kind(id) != .Map || doc.tag(id).is_some() {
+        if prefix.is_empty() { issues.add("<document>", .Invalid) }
+        else { issues.add(prefix, .Invalid) }
+        return entries
+    }
+    let seen = Set.new<str>()
+    let next = doc.first_child(id)
+    while next is .Some(k) {
+        let .Some(v) = doc.next_child(id, k) else {
+            issues.add(prefix, .Invalid)
+            break
+        }
+        next = doc.next_child(id, v)
+        let .Some(key) = text(doc, k) else {
+            issues.add("${prefix}[<key>]", .Invalid)
+            continue
+        }
+        let path = child_path(prefix, key)
+        if !seen.insert(key.clone()) { issues.add(path, .Duplicate) }
+        entries.push(Entry { key: key, path: path, value: v })
+    }
+    entries
+}
+
+priv fn sequence(doc: yaml.Doc, entry: Entry, mut issues: Issues) -> Vec<yaml.NodeId> {
+    let ids: Vec<yaml.NodeId> = []
+    if doc.kind(entry.value) != .Seq || doc.tag(entry.value).is_some() {
+        issues.add(entry.path, .Invalid)
+        return ids
+    }
+    let next = doc.first_child(entry.value)
+    while next is .Some(id) {
+        ids.push(id)
+        next = doc.next_child(entry.value, id)
+    }
+    ids
+}
+
+priv fn repository(doc: yaml.Doc, id: yaml.NodeId, path: str, mut issues: Issues) -> janitor.domain.Repo {
+    let repo = janitor.domain.Repo { owner: "", name: "" }
+    for e in mapping(doc, id, path, mut issues) {
+        if e.key != "owner" && e.key != "name" {
+            issues.add(e.path, .Unknown)
+            continue
+        }
+        let value = text(doc, e.value) ?? ""
+        if value.trim().is_empty() { issues.add(e.path, .Invalid) }
+        if e.key == "owner" { repo.owner = value } else { repo.name = value }
+    }
+    if doc.kind(id) == .Map {
+        if doc.get(id, "owner").is_none() { issues.add("$path.owner", .Missing) }
+        if doc.get(id, "name").is_none() { issues.add("$path.name", .Missing) }
+    }
+    repo
+}
+
+priv fn flag(doc: yaml.Doc, e: Entry, mut issues: Issues) -> Option<bool> {
+    optional(doc, doc.as_bool(e.value), e, mut issues)
+}
+
+priv fn choice<T>(doc: yaml.Doc, e: Entry, mut issues: Issues, parse: str -> Option<T>) -> Option<T> {
+    let value: Option<T> = if text(doc, e.value) is .Some(s) { parse(s) } else { .None }
+    optional(doc, move value, e, mut issues)
+}
+
+priv fn security(doc: yaml.Doc, entry: Entry, mut issues: Issues) -> Option<janitor.domain.SecurityGoal> {
+    let alerts: Option<bool> = .None
+    let updates: Option<bool> = .None
+    for e in mapping(doc, entry.value, entry.path, mut issues) {
+        match e.key {
+            "dependabot_alerts" => { alerts = flag(doc, e, mut issues) },
+            "dependabot_security_updates" => { updates = flag(doc, e, mut issues) },
+            _ => issues.add(e.path, .Unknown),
+        }
+    }
+    let goal = janitor.domain.SecurityGoal.from_options(alerts, updates)
+    if goal.is_none() {
+        issues.add("settings.security.dependabot_security_updates", .Invalid)
+    }
+    goal
+}
+
+priv fn settings(doc: yaml.Doc, entry: Entry, mut issues: Issues) -> janitor.domain.Settings {
+    let result = janitor.domain.Settings {}
+    let fields = janitor.domain.Desired {}
+    for e in mapping(doc, entry.value, entry.path, mut issues) {
+        match e.key {
+            "security" => { result.security = security(doc, e, mut issues) },
+            "github_pages" => {
+                for page in mapping(doc, e.value, e.path, mut issues) {
+                    if page.key == "enabled" { result.pages = flag(doc, page, mut issues) }
+                    else { issues.add(page.path, .Unknown) }
+                }
+            },
+            "topics" => {
+                let topics: Vec<str> = []
+                let ids = sequence(doc, e, mut issues)
+                for i in 0..ids.len() {
+                    if text(doc, ids[i]) is .Some(topic) { topics.push(topic) }
+                    else { issues.add("${e.path}[$i]", .Invalid) }
+                }
+                fields.topics = .Some(topics)
+            },
+            "allow_merge_commit" => { fields.allow_merge_commit = flag(doc, e, mut issues) },
+            "allow_squash_merge" => { fields.allow_squash_merge = flag(doc, e, mut issues) },
+            "allow_rebase_merge" => { fields.allow_rebase_merge = flag(doc, e, mut issues) },
+            "delete_branch_on_merge" => { fields.delete_branch_on_merge = flag(doc, e, mut issues) },
+            "has_issues" => { fields.has_issues = flag(doc, e, mut issues) },
+            "has_projects" => { fields.has_projects = flag(doc, e, mut issues) },
+            "has_wiki" => { fields.has_wiki = flag(doc, e, mut issues) },
+            "has_discussions" => { fields.has_discussions = flag(doc, e, mut issues) },
+            "archived" => { fields.archived = flag(doc, e, mut issues) },
+            "allow_update_branch" => { fields.allow_update_branch = flag(doc, e, mut issues) },
+            "web_commit_signoff_required" => { fields.web_commit_signoff_required = flag(doc, e, mut issues) },
+            "allow_forking" => { fields.allow_forking = flag(doc, e, mut issues) },
+            "allow_auto_merge" => { fields.allow_auto_merge = flag(doc, e, mut issues) },
+            "description" => { fields.description = optional(doc, text(doc, e.value), e, mut issues) },
+            "homepage" => { fields.homepage = optional(doc, text(doc, e.value), e, mut issues) },
+            "default_branch" => { fields.default_branch = optional(doc, text(doc, e.value), e, mut issues) },
+            "visibility" => { fields.visibility = choice(doc, e, mut issues, janitor.domain.Visibility.parse) },
+            "squash_merge_commit_title" => { fields.squash_merge_commit_title = choice(doc, e, mut issues, janitor.domain.SquashTitle.parse) },
+            "squash_merge_commit_message" => { fields.squash_merge_commit_message = choice(doc, e, mut issues, janitor.domain.SquashMessage.parse) },
+            "merge_commit_title" => { fields.merge_commit_title = choice(doc, e, mut issues, janitor.domain.MergeTitle.parse) },
+            "merge_commit_message" => { fields.merge_commit_message = choice(doc, e, mut issues, janitor.domain.MergeMessage.parse) },
+            _ => issues.add(e.path, .Unknown),
+        }
+    }
+    result.fields = fields
+    result
+}
+
+priv fn optional<T>(doc: yaml.Doc, move value: Option<T>, e: Entry, mut issues: Issues) -> Option<T> {
+    if doc.tag(e.value).is_some() || (value.is_none() && !doc.is_null(e.value)) {
+        issues.add(e.path, .Invalid)
+    }
+    value
+}
+
+pub fn decode(input: str) -> janitor.domain.Config fails { InvalidConfig } {
+    let doc = yaml.Doc.parse(input) catch { yaml.Error { .. } => fail malformed() }
+    let .Some(root) = doc.root_id() else { fail malformed() }
+    let issues = Issues {}
+    let config = janitor.domain.Config { repositories: [], settings: janitor.domain.Settings {} }
+    for e in mapping(doc, root, "", mut issues) {
+        match e.key {
+            "repositories" => {
+                let ids = sequence(doc, e, mut issues)
+                if ids.is_empty() && doc.kind(e.value) == .Seq { issues.add(e.path, .Invalid) }
+                for i in 0..ids.len() {
+                    config.repositories.push(repository(doc, ids[i], "repositories[$i]", mut issues))
+                }
+            },
+            "settings" => { config.settings = settings(doc, e, mut issues) },
+            _ => issues.add(e.path, .Unknown),
+        }
+    }
+    if doc.kind(root) == .Map && doc.get(root, "repositories").is_none() {
+        issues.add("repositories", .Missing)
+    }
+    if !issues.items.is_empty() { fail InvalidConfig { issues: issues.items } }
+    config
+}

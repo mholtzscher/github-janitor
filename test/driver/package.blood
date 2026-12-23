@@ -1,0 +1,4 @@
+Package {
+    name: "fake"
+    entry: "fake.main"
+}

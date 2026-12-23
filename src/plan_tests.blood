@@ -1,0 +1,251 @@
+namespace janitor.domain
+
+priv fn single(goal: Desired, move change: Change) {
+    let plan = goal.changes(Snapshot {})
+    assert plan == [change]
+}
+
+test "each repository field independently triggers one change" {
+    single(Desired { allow_merge_commit: .Some(true) }, .Flag(.AllowMergeCommit, false, true))
+    single(Desired { allow_squash_merge: .Some(true) }, .Flag(.AllowSquashMerge, false, true))
+    single(Desired { allow_rebase_merge: .Some(true) }, .Flag(.AllowRebaseMerge, false, true))
+    single(Desired { delete_branch_on_merge: .Some(true) }, .Flag(.DeleteBranchOnMerge, false, true))
+    single(Desired { has_issues: .Some(true) }, .Flag(.HasIssues, false, true))
+    single(Desired { has_projects: .Some(true) }, .Flag(.HasProjects, false, true))
+    single(Desired { has_wiki: .Some(true) }, .Flag(.HasWiki, false, true))
+    single(Desired { has_discussions: .Some(true) }, .Flag(.HasDiscussions, false, true))
+    single(Desired { archived: .Some(true) }, .Flag(.Archived, false, true))
+    single(Desired { allow_update_branch: .Some(true) }, .Flag(.AllowUpdateBranch, false, true))
+    single(Desired { web_commit_signoff_required: .Some(true) }, .Flag(.WebCommitSignoffRequired, false, true))
+    single(Desired { allow_forking: .Some(true) }, .Flag(.AllowForking, false, true))
+    single(Desired { allow_auto_merge: .Some(true) }, .Flag(.AllowAutoMerge, false, true))
+    single(Desired { description: .Some("d") }, .Text(.Description, "", "d"))
+    single(Desired { homepage: .Some("h") }, .Text(.Homepage, "", "h"))
+    single(Desired { default_branch: .Some("m") }, .Text(.DefaultBranch, "", "m"))
+    single(Desired { topics: .Some(["x"]) }, .Topics([], ["x"]))
+    single(Desired { visibility: .Some(.Private) }, .Visibility(.Public, .Private))
+    single(Desired { squash_merge_commit_title: .Some(.PrTitle) }, .Text(.SquashMergeCommitTitle, "", "PR_TITLE"))
+    single(Desired { squash_merge_commit_message: .Some(.Blank) }, .Text(.SquashMergeCommitMessage, "", "BLANK"))
+    single(Desired { merge_commit_title: .Some(.PrTitle) }, .Text(.MergeCommitTitle, "", "PR_TITLE"))
+    single(Desired { merge_commit_message: .Some(.PrBody) }, .Text(.MergeCommitMessage, "", "PR_BODY"))
+}
+
+test "repository report order even with repeated topics" {
+    let goal = Desired {
+        allow_merge_commit: .Some(true), allow_squash_merge: .Some(true),
+        allow_rebase_merge: .Some(true), delete_branch_on_merge: .Some(true),
+        has_issues: .Some(true), has_projects: .Some(true), has_wiki: .Some(true),
+        has_discussions: .Some(true), archived: .Some(false), allow_update_branch: .Some(true),
+        web_commit_signoff_required: .Some(true), allow_forking: .Some(true),
+        squash_merge_commit_title: .Some(.CommitOrPrTitle), squash_merge_commit_message: .Some(.CommitMessages),
+        merge_commit_title: .Some(.MergeMessage), merge_commit_message: .Some(.PrTitle),
+        description: .Some(""), homepage: .Some("site"), topics: .Some(["b", "a", "b"]),
+        default_branch: .Some("main"), allow_auto_merge: .Some(true), visibility: .Some(.Public),
+    }
+    let snapshot = Snapshot { fields: Observed {
+        archived: true, description: "before", visibility: .Private, topics: ["b", "a", "b"],
+        merge_commit_title: "UNKNOWN",
+    } }
+    let expected: Vec<Change> = [
+        .Flag(.AllowMergeCommit, false, true), .Flag(.AllowSquashMerge, false, true),
+        .Flag(.AllowRebaseMerge, false, true), .Flag(.DeleteBranchOnMerge, false, true),
+        .Flag(.HasIssues, false, true), .Flag(.HasProjects, false, true),
+        .Flag(.HasWiki, false, true), .Flag(.HasDiscussions, false, true),
+        .Flag(.Archived, true, false), .Flag(.AllowUpdateBranch, false, true),
+        .Flag(.WebCommitSignoffRequired, false, true), .Flag(.AllowForking, false, true),
+        .Text(.SquashMergeCommitTitle, "", "COMMIT_OR_PR_TITLE"),
+        .Text(.SquashMergeCommitMessage, "", "COMMIT_MESSAGES"),
+        .Text(.MergeCommitTitle, "UNKNOWN", "MERGE_MESSAGE"),
+        .Text(.MergeCommitMessage, "", "PR_TITLE"),
+        .Text(.Description, "before", ""), .Text(.Homepage, "", "site"),
+        .Topics([], ["b", "a", "b"]), .Text(.DefaultBranch, "", "main"),
+        .Flag(.AllowAutoMerge, false, true), .Visibility(.Private, .Public),
+    ]
+    let plan = goal.changes(snapshot)
+    assert plan == expected
+}
+
+test "empty topics ignored and equal scalars produce no changes" {
+    let snapshot = Snapshot { fields: Observed {
+        topics: ["existing"], has_wiki: true, merge_commit_message: "BLANK",
+    } }
+    let goal = Desired {
+        archived: .Some(false), homepage: .Some(""), visibility: .Some(.Public),
+        merge_commit_message: .Some(.Blank), topics: .Some([]),
+    }
+    assert goal.changes(snapshot).is_empty()
+    goal.has_wiki = .Some(false)
+    let plan = goal.changes(snapshot)
+    let expected: Vec<Change> = [.Flag(.HasWiki, true, false)]
+    assert plan == expected
+}
+
+priv fn check_dependencies(want_alerts: Option<bool>, want_updates: Option<bool>, old: Security, toggles: Vec<Toggle>) {
+    // Exclude impossible initial states.
+    if old.updates && !old.alerts { return }
+
+    let alerts = old.alerts
+    let updates = old.updates
+    for toggle in toggles {
+        match toggle {
+            .Alerts(enabled) => {
+                if !enabled && updates {
+                    // With updates omitted, disabling alerts implicitly disables updates on GitHub.
+                    assert want_updates is .None
+                    updates = false
+                }
+                alerts = enabled
+            },
+            .Updates(enabled) => {
+                assert alerts
+                updates = enabled
+            },
+        }
+        assert !updates || alerts
+    }
+    assert alerts == (want_alerts ?? old.alerts)
+    assert updates == (want_updates ?? (old.updates && alerts))
+}
+
+test "security Cartesian product including paused fixes" {
+    let options: Vec<Option<bool>> = [.None, .Some(false), .Some(true)]
+    let bits = [false, true]
+    for a in options {
+        for u in options {
+            let parsed = SecurityGoal.from_options(a, u)
+            if u == .Some(true) && a != .Some(true) {
+                assert parsed is .None
+                continue
+            }
+            let .Some(goal) = parsed else { assert false; return }
+            for alerts in bits {
+                for updates in bits {
+                    for paused in bits {
+                        let old = Security { alerts, updates, paused }
+                        let expected = SecurityPlan {}
+                        if a == .Some(!alerts) {
+                            expected.changes.push(.Alerts(alerts, !alerts))
+                        }
+                        if u == .Some(!updates) {
+                            expected.changes.push(.Updates(updates, !updates))
+                        }
+                        if u == .Some(false) && updates {
+                            expected.toggles.push(.Updates(false))
+                        }
+                        if a == .Some(false) && alerts {
+                            expected.toggles.push(.Alerts(false))
+                        }
+                        if a == .Some(true) && !alerts {
+                            expected.toggles.push(.Alerts(true))
+                        }
+                        if u == .Some(true) && !updates {
+                            expected.toggles.push(.Updates(true))
+                        }
+                        let plan = goal.plan(old)
+                        assert plan == expected
+                        check_dependencies(a, u, old, plan.toggles)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Pages reports only explicit mismatches" {
+    for enabled in [true, false] {
+        let snapshot = Snapshot { has_pages: enabled }
+        assert pages(.None, snapshot) is .None
+        assert pages(.Some(enabled), snapshot) is .None
+        let expected: Option<Change> = .Some(.Pages(enabled, !enabled))
+        assert pages(.Some(!enabled), snapshot) == expected
+    }
+}
+
+test "optional flags produce only configured differences" (seed: u64) {
+    let proof = verify.check(seed: seed, trials: 64) { mut t =>
+        let before = t.draw<bool>()
+        let configured = t.draw<bool>()
+        let after = t.draw<bool>()
+        let snapshot = Snapshot { fields: Observed { archived: before } }
+        let goal = Desired {}
+        if configured {
+            goal.archived = .Some(after)
+        }
+        let plan = goal.changes(snapshot)
+        if configured && after != before {
+            plan == [.Flag(.Archived, before, after)]
+        } else {
+            plan.is_empty()
+        }
+    }
+    assert proof is .Sampled { .. }
+}
+
+test "nonempty topics repeat even after observation catches up" (seed: u64) {
+    let proof = verify.check(seed: seed, trials: 32) { mut t =>
+        let tag = t.draw<u64>()
+        let topics: Vec<str> = ["x", "tag-$tag", "x"]
+        let goal = Desired { topics: .Some(topics.clone()) }
+        let snapshot = Snapshot { fields: Observed { topics: topics.clone() } }
+        let plan = goal.changes(snapshot)
+        plan == [.Topics([], topics)]
+    }
+    assert proof is .Sampled { .. }
+}
+
+test "applying reported changes converges except for nonempty topics" (seed: u64) {
+    let proof = verify.check(seed: seed, trials: 128) { mut t =>
+        let before = t.draw<bool>()
+        let tag = t.draw<u64>()
+        let snapshot = Snapshot { fields: Observed {
+            has_wiki: before, archived: t.draw<bool>(), description: "old", topics: ["old"],
+        } }
+        let goal = Desired {
+            has_wiki: .Some(!before),
+            description: .Some(if t.draw<bool>() { "" } else { "new-$tag" }),
+            visibility: .Some(if t.draw<bool>() { .Private } else { .Public }),
+        }
+        if t.draw<bool>() { goal.archived = .Some(t.draw<bool>()) }
+        if t.draw<bool>() { goal.topics = .Some(["x", "tag-$tag", "x"]) }
+        else if t.draw<bool>() { goal.topics = .Some([]) }
+
+        let expected = goal.clone()
+        if expected.topics == .Some([]) { expected.topics = .None }
+        let archived = goal.archived ?? snapshot.fields.archived
+        let topics = expected.topics.clone() ?? snapshot.fields.topics.clone()
+        for change in goal.changes(snapshot) {
+            match change {
+                .Flag(.HasWiki, _, value) => snapshot.fields.has_wiki = value,
+                .Flag(.Archived, _, value) => snapshot.fields.archived = value,
+                .Visibility(_, value) => snapshot.fields.visibility = value,
+                .Text(.Description, _, value) => snapshot.fields.description = value.clone(),
+                .Topics(_, values) => snapshot.fields.topics = values.clone(),
+                _ => return false,
+            }
+        }
+
+        if snapshot.fields.has_wiki != !before || snapshot.fields.archived != archived { return false }
+        if snapshot.fields.topics != topics { return false }
+        if goal.description != .Some(snapshot.fields.description.clone()) { return false }
+        if goal.visibility != .Some(snapshot.fields.visibility) { return false }
+
+        let again = goal.changes(snapshot)
+        if expected.topics is .Some(repeated) {
+            return again == [.Topics([], repeated.clone())]
+        }
+        again.is_empty()
+    }
+    assert proof is .Sampled { .. }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn unchanged(goal: Desired, snapshot: Snapshot) -> bool {
+    goal.changes(snapshot).is_empty()
+}
+
+test "unchanged repository planning borrows long strings" (seed: u64) {
+    let description = "This description exceeds inline string capacity: $seed"
+    let goal = Desired { description: .Some(description.clone()), archived: .Some(false) }
+    let snapshot = Snapshot { fields: Observed { description } }
+    assert unchanged(goal, snapshot)
+}

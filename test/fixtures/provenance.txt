@@ -1,0 +1,77 @@
+D1 / A1 — github-janitor, Linux amd64, Go 1.27.5
+Source: git archive ea2a9073c2965c94a210f694fb45564bb2d7e0b6 extracted into
+private scratch. Only internal/github/client.go changed in that copy (apply
+injection.diff with patch -p1). No checkout config was used as CLI input.
+Build: go build -mod=readonly -o github-janitor . with empty HOME, private
+build cache and temp directory, existing module cache, GOENV=off, local
+toolchain, CGO_ENABLED=0, GOPROXY=off and GOSUMDB=off. Build and captures
+inherited a Linux seccomp filter returning EPERM for socket (x86_64 syscall
+41); verified denial with a socket creation probe. OAuth's base transport
+has no network fallback and asserts the destination and dummy bearer value.
+No live HTTP, gh executable, user credentials or user configuration required.
+
+Schema 1: cases[] in baseline.json. Each case starts in a fresh directory
+containing only files (relative path -> UTF-8 text). Execute argv[0]
+github-janitor plus args with no inherited environment, HOME set to that
+directory, PATH=/nonexistent, and env overrides. For the injected Go build
+only, set REPLIES to JSON of http[].response in order and capture fd 3 as
+NDJSON. Each http entry records method, path including query, decoded request
+body (null when absent), and response {status, body}. Response body is raw
+text, including empty and malformed replies; Content-Type application/json.
+stdout and stderr are exact UTF-8 pipe output, status is exit code. created
+contains new files; inputs remained unchanged. sha256 covers each input and
+created file's UTF-8 bytes. JSON keys sorted, arrays in original order;
+no stream normalization. Version 0.2.2 may vary at comparison time.
+toggle-AUxy enumerates valid desired alerts/updates pairs A,U against all
+observed pairs x,y with paused=true. The env case really prints --token flag.
+
+Approved differences recorded in case.difference. Compare unaffected
+fields even on tagged cases:
+  example      Generate only the supported example for init.
+  unsupported  Reject unsupported paths before authentication, including null
+               branch protection, empty Actions secrets and unknown keys.
+  credentials  Remove gh fallback and its missing-token advice.
+  transport    HTTP/decode diagnostic wording may differ; preserve stage,
+               request order, continuation, error precedence and exit status.
+
+Blood replay compares both complete streams. Unsupported exits 1 with no
+requests, only "Validating configuration..." on stdout and the invalid
+configuration header on stderr followed by two-space-indented "unsupported: "
+lines for settings.actions_secrets, settings.branch_protection and settings.extra
+in that order. Missing-token replaces "authenticate with 'gh auth login'"
+with "use --token". Transport replaces only Go's method/URL/status detail
+with "GitHub request failed: HTTP <status>" and "unexpected EOF" with
+"invalid GitHub JSON response". All line endings remain LF.
+
+Additional stderr-only exceptions by case ID (original difference remains null).
+The path-only diagnostic rule replaces Go YAML parser dumps and dependency
+wording with "configuration error: invalid configuration" followed by one
+two-space-indented issue line. Both lines end with LF:
+  syntax      invalid: <document>
+  duplicate   duplicate: settings.has_wiki
+  wrong-type  invalid: settings.has_wiki
+  dependency  invalid: settings.security.dependabot_security_updates
+All four retain exact stdout, exit 1 and zero HTTP requests.
+
+Native CLI exceptions by case ID (original difference remains null).
+The bare and help cases use the root help on stdout; apply-help uses the
+apply help. All three retain empty stderr and exit 0. The unknown case
+exits 2 instead of 1, with empty stdout and a redacted usage diagnostic
+on stderr. The complete expected texts are shared with src/cli_tests.blood.
+All four retain zero HTTP requests. Version comparison is unchanged.
+
+Two independent passes, 44 fresh processes each, identical via cmp.
+Per pass: 135 GET, 4 PATCH, 13 PUT, 9 DELETE. No preview or auth failure writes.
+SHA-256:
+80c11df418357880f662438bb3f1d8a82c89401eb42f647dcf63166ac9a38c3a  baseline.json (pass 1)
+80c11df418357880f662438bb3f1d8a82c89401eb42f647dcf63166ac9a38c3a  baseline.json (pass 2)
+9d82b61f9f5ec8064de664b665171c6e78d38883699258c73062226760e3eb96  injection.diff
+
+Only mixed uses --concurrency 1 to preserve its global HTTP transcript.
+The independent synthetic concurrency replay runs the binary in a fresh
+directory with a synthetic token and BLOOD_THREADS=8. Both the baseline and
+concurrency replays use the native fake curl built from test/driver.
+File barriers require overlapping plan and dry-run reads and apply writes.
+Timeouts only bound stalls. The event log checks repository lifetimes and
+request sequences; report order follows configuration even when B finishes
+before A. No Go captures are modified.

@@ -1,12 +1,14 @@
 name: CI
 
 on:
+  workflow_call:
+    inputs:
+      release_sha:
+        type: string
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
@@ -14,13 +16,35 @@ permissions:
 jobs:
   check:
     name: Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+      - run: mise exec -- blood pkg fetch
+      - run: mise run check
 
-      - name: Set up mise and Go
-        uses: jdx/mise-action@v5
-
-      - name: Run checks
-        run: mise run check
+  verify:
+    name: Offline / ${{ matrix.task }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        task:
+          - test:seeds
+          - test:fuzz
+          - test:dev
+          - test:release
+          - test:guard
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+      - run: mise exec -- blood pkg fetch
+      - run: mise run "${{ matrix.task }}"
+        env:
+          BLOOD_NO_VERDICT_CACHE: "1"

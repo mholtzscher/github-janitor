@@ -1,0 +1,121 @@
+namespace janitor.curl
+
+test "curl config quotes JSON and header data and pins HTTPS" {
+    let token = credential("abc\"\\xyz")?
+    let req = EncodedRequest {
+        method: .Patch, path: "/repos/a/b",
+        body: .Some(std.bytes.of_str("{\"description\":\"a\\nb\"}\n")),
+    }
+    let text = config(req, token)?
+    assert text.starts_with("url = \"https://api.github.com/repos/a/b\"\nrequest = \"PATCH\"\n")
+    assert text.contains("header = \"Authorization: Bearer abc\\\"\\\\xyz\"\n")
+    assert text.contains("header = \"Accept: application/vnd.github+json\"\n")
+    assert text.contains("header = \"Content-Type: application/json\"\n")
+    assert text.contains("data-binary = \"{\\\"description\\\":\\\"a\\\\nb\\\"}\\n\"\n")
+    assert text.contains("globoff\nno-location\nmax-redirs = 0\nproto = \"=https\"\nno-insecure\n")
+    assert text.contains("connect-timeout = 10\nmax-time = 30\nmax-filesize = 8388608\n")
+    assert text.ends_with("write-out = \"\\n%{http_code}\"\n")
+    assert config(EncodedRequest { method: .Put, path: "/x" }, token)?.contains("request = \"PUT\"")
+    assert config(EncodedRequest { method: .Delete, path: "/x" }, token)?.contains("request = \"DELETE\"")
+}
+
+test "curl rejects hostile inputs before spawning" {
+    for value in ["", "  ", "a\nheader", "a\rb", "a\tb", "a\0b"] {
+        assert (try credential(value)).is_err()
+    }
+    let token = credential("test")?
+    for path in ["https://other", "//other", "/x\nurl", "/x#y", "/x\""] {
+        assert (try config(EncodedRequest { method: .Get, path: path.clone() }, token)).is_err()
+    }
+    let req = EncodedRequest { method: .Patch, path: "/x", body: .Some(std.bytes.of_str("@local")) }
+    assert (try config(req, token)).is_err()
+}
+
+test "curl only consumes a valid final HTTP suffix" {
+    for frame in ["", "abc", "x200", "\n200\n", "\n000", "\n600", "\n2x0", "body\n20"] {
+        assert (try decode(std.bytes.of_str(frame))).is_err()
+    }
+    let response = decode(std.bytes.of_str("body\n200\n503"))?
+    assert response.status == 503
+    assert response.body == std.bytes.of_str("body\n200")
+    assert decode(std.bytes.of_str("\n204"))?.body.is_empty()
+}
+
+test "curl isolates PATH fixture and discards diagnostics" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("janitor-curl")?
+        defer dir.close_quiet()
+        let path = dir.path()
+        let program = dir.join("curl")?
+        let fixture = std.path.resolve("test/fixtures/fake-curl")?
+        let auth = credential("D3-sentinel")?
+        let req = EncodedRequest { method: .Get, path: "/user" }
+        provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+            std.sys.Env.Test.set("PATH", path)
+            std.sys.Env.Test.set("GITHUB_TOKEN", "D3-sentinel")
+            assert std.sys.which("curl", .BinaryOnly).is_none()
+            assert (try client(auth.clone())).is_err()
+            std.sys.Fs.symlink(fixture, program)?
+            assert std.sys.which("curl", .BinaryOnly) == .Some(program)
+            let resolved = client(auth.clone())?
+            std.sys.Env.Test.set("PATH", "")
+            let response = exchange(req, resolved)?
+            assert response.status == 302
+            assert response.body == [97, 255]
+            for target in ["/failure", "/truncated", "/large"] {
+                assert (try exchange(EncodedRequest { method: .Get, path: target.clone() }, resolved)).is_err()
+            }
+            let input = config(EncodedRequest { method: .Get, path: "/timeout" }, auth)?
+            assert (try invoke(fixture, input, 100000000)).is_err()
+            assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+            assert std.sys.Stdio.Capture.stderr_bytes().is_empty()
+        }
+    }
+}
+
+// The fixture requires exact argv and bearer input, then echoes the sentinel
+// on stderr and, for /failure, in an otherwise valid-looking stdout frame.
+pub fn install_fake_curl(program: str, marker: str) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let fixture = std.sys.Fs.read_text(std.path.resolve("test/fixtures/fake-curl")?)?
+    std.sys.write_text(program, fixture.replace("D3-sentinel", marker))?
+    let .Some(tool) = std.sys.which("chmod", .BinaryOnly) else { return false }
+    let chmod = std.sys.command(tool)
+    chmod.args = ["700", program.clone()]
+    chmod.env = .Some([])
+    std.sys.Process.run_status(chmod)?.status == .Code(0)
+}
+
+priv fn isolated_exchange(n: u64, flag: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Transport } {
+    let dir = std.r#test.TempDir.with_prefix("janitor-redaction")?
+    defer dir.close_quiet()
+    let path = dir.path()
+    let program = dir.join("curl")?
+    let marker = "synthetic-$n"
+    if !install_fake_curl(program, marker)? { return false }
+    let auth = credential(marker)?
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("PATH", path)
+        std.sys.Env.Test.set("GITHUB_TOKEN", if flag { "decoy-$n" } else { marker.clone() })
+        if std.sys.which("curl", .BinaryOnly) != .Some(program) { return false }
+        let resolved = client(move auth)?
+        let response = exchange(EncodedRequest { method: .Get, path: "/user" }, resolved)?
+        let failure = try exchange(EncodedRequest { method: .Get, path: "/failure" }, resolved)
+        response.status == 302 && response.body == [97, 255] && failure.is_err()
+            && std.sys.Stdio.Capture.stdout_bytes().is_empty()
+            && std.sys.Stdio.Capture.stderr_bytes().is_empty()
+    }
+}
+
+test "generated credentials reach curl only through stdin and stay out of diagnostics" {
+    provide { std.sys.Host } {
+        verify.property(seed: 947, trials: 8) { mut t =>
+            let n = t.draw<u64>()
+            isolated_exchange(n, t.draw<bool>()) ?? false
+        }
+    }
+}
+
+pub fn fixture_client() -> Client fails { Transport } {
+    Client { program: "/fixture/curl", auth: credential("fixture")? }
+}

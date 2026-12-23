@@ -1,0 +1,137 @@
+namespace janitor.run
+
+@derive(Copy, Eq, Hash)
+priv struct Schedule {
+    end: u64 = 0,
+    pending: u64 = 0,
+}
+
+@derive(Copy)
+priv enum Event { Admit(u64), Finish(u64) }
+
+@derive(Copy)
+priv struct Spans {}
+
+impl verify.Model<Schedule, Event> for Spans {
+    fn init(_m: Self, mut out: Vec<Schedule>) {
+        out.push(Schedule {})
+    }
+
+    fn actions(_m: Self, s: Schedule, mut out: Vec<Event>) {
+        if s.pending == 0 && s.end < 6 {
+            for limit in 1..=3 { out.push(.Admit(limit)) }
+        }
+        for i in 0..s.end {
+            if (s.pending & (1 << i)) != 0 {
+                out.push(.Finish(i))
+            }
+        }
+    }
+
+    fn step(_m: Self, s: Schedule, a: Event) -> Option<Schedule> {
+        let next = s
+        match a {
+            .Admit(limit) => {
+                // Fixture A B A C D D: only the second A or second D can
+                // shorten a prefix. Choose a fresh bound at each barrier.
+                let stop: u64 = if s.end == 0 { 2 } else if s.end <= 4 { 5 } else { 6 }
+                next.end = std.num.min(s.end + limit, stop)
+                for i in s.end..next.end { next.pending = next.pending | (1 << i) }
+            },
+            .Finish(i) => {
+                next.pending -= 1 << i
+
+            },
+        }
+        .Some(next)
+    }
+}
+
+impl verify.Named<Event> for Spans {
+    fn action_name(_m: Self, a: Event) -> str {
+        match a {
+            .Admit(limit) => "admit up to $limit",
+            .Finish(i) => "finish $i",
+        }
+    }
+}
+
+impl verify.Temporal<Schedule, Event, bool, bool> for Spans {
+    fn holds(_m: Self, _p: bool, s: Schedule) -> bool {
+        s.end == 6 && s.pending == 0
+    }
+
+    fn properties(_m: Self, mut props: Vec<verify.Property<bool>>, mut _fair: Vec<verify.Fairness<bool>>) {
+        props.push(.Eventually { pred: true })
+    }
+}
+
+// Only admission calls production code. Worker completions and joins are simulated.
+priv struct Admission {
+    repos: Vec<janitor.domain.Repo>,
+    state: Schedule = Schedule {},
+    ignore_limit: bool = false,
+}
+
+impl verify.Sut<Schedule, Event> for Admission {
+    fn reset(mut sut: Self) {
+        sut.state = Schedule {}
+    }
+
+    fn apply(mut sut: Self, a: Event) fails { verify.Refused } {
+        match a {
+            .Admit(limit) => {
+                let start = sut.state.end
+                let cap = if sut.ignore_limit { 3 } else { limit }
+                let end = span_end(sut.repos, start, cap)
+                sut.state.end = end
+                sut.state.pending = (1 << end) - (1 << start)
+            },
+            .Finish(i) => {
+                sut.state.pending = sut.state.pending ^ (1 << i)
+
+            },
+        }
+    }
+
+    fn observe(sut: Self) -> Schedule { sut.state }
+}
+
+priv fn admission() -> Admission {
+    Admission { repos: [
+        repo("one"), janitor.domain.Repo { owner: "other", name: "one" },
+        janitor.domain.Repo { owner: "ORG", name: "One" }, repo("two"),
+        repo("three"), repo("THREE"),
+    ] }
+}
+
+test "bounded span admission conforms across completion orders" {
+    let spec = verify.spec<Spans, Schedule, Event>(Spans {})
+    let graph = spec.try_explore(max_states: .Some(128), max_depth: .Some(13))
+    graph.verdict.assert_proved()
+    spec.try_liveness(graph.space, verify.LivenessOptions {}).assert_proved()
+    let sut = admission()
+    spec.try_conform(graph.space, mut sut, verify.ConformOptions {}).assert_proved()
+    sut.ignore_limit = true
+    let result = spec.try_conform(graph.space, mut sut, verify.ConformOptions {})
+    assert verify.breaks("ignored limit", result, kind: .Some(.ConformDrift)) is .Caught { .. }
+}
+
+@tag("vm")
+test "span admission tape" (seed: u64, mut t: std.Tape) {
+    let model = Spans {}
+    let sut = admission()
+    let state = Schedule {}
+    // At most six singleton admissions and six completions.
+    for _ in 0..12 {
+        let choices: Vec<Event> = []
+        verify.Model.actions(model, state, mut choices)
+        if choices.is_empty() { break }
+        let event = choices[t.draw<u64>() % choices.len()]
+        let .Some(next) = verify.Model.step(model, state, event) else { assert false; return }
+        verify.Sut.apply(mut sut, event) catch { verify.Refused { .. } => { assert false; return } }
+        assert verify.Sut.observe(sut) == next
+        state = next
+    }
+    assert state.end == 6 && state.pending == 0
+}

@@ -1,0 +1,62 @@
+--- a/internal/github/client.go
++++ b/internal/github/client.go
+@@ -4,8 +4,10 @@
+ 	"context"
+ 	"crypto/rand"
+ 	"encoding/base64"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
++	"io"
+ 	"net/http"
+ 	"os"
+ 	"os/exec"
+@@ -58,6 +60,7 @@
+ 		&oauth2.Token{AccessToken: token},
+ 	)
+ 	tc := oauth2.NewClient(ctx, ts)
++	tc.Transport.(*oauth2.Transport).Base = &scriptedTransport{trace: os.NewFile(3, "trace")}
+ 	client := github.NewClient(tc)
+ 
+ 	return &Client{
+@@ -648,3 +651,40 @@
+ 
+ 	return nil
+ }
++
++type scriptedTransport struct {
++	index int
++	trace *os.File
++}
++
++func (s *scriptedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
++	var replies []struct {
++		Status int    `json:"status"`
++		Body   string `json:"body"`
++	}
++	if err := json.Unmarshal([]byte(os.Getenv("REPLIES")), &replies); err != nil {
++		panic(err)
++	}
++	if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" ||
++		r.Header.Get("Authorization") != "Bearer dummy-selected" {
++		panic("unexpected destination or dummy credential")
++	}
++	var body any
++	if r.Body != nil {
++		defer r.Body.Close()
++		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
++			panic(err)
++		}
++	}
++	reply := replies[s.index]
++	s.index++
++	event := map[string]any{"method": r.Method, "path": r.URL.RequestURI(), "body": body, "response": reply}
++	if err := json.NewEncoder(s.trace).Encode(event); err != nil {
++		panic(err)
++	}
++	return &http.Response{
++		Request: r, StatusCode: reply.Status, Status: fmt.Sprintf("%d %s", reply.Status, http.StatusText(reply.Status)),
++		Header: http.Header{"Content-Type": {"application/json"}},
++		Body:   io.NopCloser(strings.NewReader(reply.Body)),
++	}, nil
++}

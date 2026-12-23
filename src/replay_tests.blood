@@ -1,0 +1,136 @@
+namespace janitor;
+
+// From the package root, run: mise run test:binary
+@tag("replay")
+test "offline binary replay" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("JANITOR_REPLAY_ROOT") ?? (std.sys.Env.var("PWD") ?? "")
+        assert root.starts_with("/") && !root.contains(":")
+        assert std.sys.Fs.exists("$root/test/driver/curl")?
+        assert std.sys.Fs.exists("$root/github-janitor")?
+        let manifest = std.sys.Fs.read_text("$root/.github/.release-please-manifest.json")?
+        let version = std.json.Cursor.new(manifest).field(".")?.as_str()?
+        let source = std.sys.Fs.read_text("$root/test/fixtures/baseline.json")?
+        assert std.json.Cursor.new(source).field("schema")?.as_u64()? == 1
+        let cases = std.json.Cursor.new(source).field("cases")?
+        let count: u64 = 0
+        while cases.next_elem()? is .Some(item) {
+            let dir = std.r#test.TempDir.with_prefix("janitor")?
+            defer { dir.close_quiet() }
+            replay_case(root, dir, version, item)?
+            count += 1
+        }
+        assert count == 44
+    }
+}
+
+priv fn replay_case(root: str, dir: std.r#test.TempDir, version: str, item: std.json.Cursor)
+    needs { std.sys.Fs, std.sys.Process, std.r#test.Asserts }
+    fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let id = item.field("id")?.as_str()?
+    let cmd = std.sys.command("$root/github-janitor")
+    cmd.args = item.field("args")?.decode<Vec<str>>()?
+    if id == "mixed" {
+        cmd.args.push("--concurrency")
+        cmd.args.push("1")
+    }
+    cmd.cwd = dir.path().clone()
+    cmd.timeout_ns = 10000000000
+    let env: Vec<str> = ["PATH=$root/test/driver"]
+    let vars = item.field("env")?
+    while vars.next_field()? is .Some(entry) {
+        let key = entry.key_str()?
+        assert key == "GITHUB_TOKEN" || key == "GITHUB_JANITOR_CONFIG"
+        env.push("$key=${entry.value.as_str()?}")
+    }
+    cmd.env = .Some(move env)
+    let files = item.field("files")?
+    while files.next_field()? is .Some(entry) {
+        let name = entry.key_str()?
+        std.sys.write_text(dir.join(name)?, entry.value.as_str()?)?
+    }
+    // Unsupported configuration must now fail before the two original user reads.
+    let http = if id == "unsupported" { std.json.Cursor.new("[]") } else { item.field("http")? }
+    std.sys.write_text(dir.join(".http")?, std.text.from_utf8_slice(http.raw()?)?)?
+    std.sys.write_text(dir.join(".calls")?, "")?
+    let out = std.sys.Process.run_status(cmd)?
+    let calls = ""
+    while http.next_elem()?.is_some() {
+        calls.push("+")
+    }
+    std.r#test.assert_eq("$id HTTP sequence", std.sys.Fs.read_text(dir.join(".calls")?)?, calls)
+    let expected = item.field("status")?.as_u64()?.to_u8()
+    let status: u8 = match id {
+        "unsupported" => 1,
+        "unknown" => 2,
+        _ => expected,
+    }
+    std.r#test.assert_eq("$id status", out.status, std.sys.Exit.Code(status))
+    let inputs = item.field("files")?
+    let entries: u64 = 2 // .http and .calls
+    while inputs.next_field()? is .Some(entry) {
+        let name = entry.key_str()?
+        std.r#test.assert_eq("$id $name", std.sys.Fs.read_text(dir.join(name)?)?, entry.value.as_str()?)
+        entries += 1
+    }
+    if id == "init" {
+        let example = std.sys.Fs.read_text(dir.join("github-janitor.yaml")?)?
+        assert example.contains("repositories:") && example.contains("settings:")
+        assert !example.contains("actions_secrets") && !example.contains("branch_protection")
+        entries += 1
+    }
+    std.r#test.assert_eq("$id file count", std.sys.Fs.list(dir.path())?.len(), entries)
+    let difference = item.opt_str("difference")? ?? ""
+    let stdout = item.field("stdout")?.as_str()?.replace("0.2.2", version)
+    let stderr = replay_config_stderr(id) ?? item.field("stderr")?.as_str()?
+    if id == "bare" || id == "help" {
+        stdout = janitor.args_tests.expected_root_help()
+    } else if id == "apply-help" {
+        stdout = janitor.args_tests.expected_apply_help()
+    } else if id == "unknown" {
+        stdout = ""
+        stderr = janitor.args_tests.expected_unknown_option()
+    } else if id == "unsupported" {
+        stdout = "Validating configuration...\n"
+    } else if id == "missing-token" {
+        stderr = "failed to create GitHub client: no GitHub token found. Set GITHUB_TOKEN environment variable or use --token\n"
+    } else if difference == "transport" {
+        stdout = replay_transport(stdout)
+        stderr = replay_transport(stderr)
+    }
+    std.r#test.assert_eq("$id stderr", out.stderr, stderr)
+    std.r#test.assert_eq("$id stdout", out.stdout, stdout)
+    assert !out.stdout.contains("dummy-") && !out.stderr.contains("dummy-")
+}
+
+// Keep the original Go transcripts intact. Pin path-only diagnostics independently
+// of the production decoder and formatter so a parser dump fails replay.
+priv fn replay_config_stderr(id: str) -> Option<str> {
+    let issue = match id {
+        "unsupported" => "unsupported: settings.actions_secrets\n  unsupported: settings.branch_protection\n  unsupported: settings.extra",
+        "syntax" => "invalid: <document>",
+        "duplicate" => "duplicate: settings.has_wiki",
+        "wrong-type" => "invalid: settings.has_wiki",
+        "dependency" => "invalid: settings.security.dependabot_security_updates",
+        _ => return .None,
+    }
+    .Some("configuration error: invalid configuration\n  $issue\n")
+}
+
+// Replace only Go's cause in the fixture. Keep the entire operation and
+// repository context, including both stages of a failed settings update.
+priv fn replay_transport(text: str) -> str {
+    let expected = text.replace(": unexpected EOF\n", ": invalid GitHub JSON response\n")
+    for method in ["GET", "PATCH", "PUT", "DELETE"] {
+        let marker = ": $method https://api.github.com/"
+        for line in text.lines() {
+            if (try std.text.split_once(line, marker)) is .Ok(parts) {
+                if (try std.text.split_once(parts.after, ": ")) is .Ok(response) {
+                    let status = response.after.split(" ")[0]
+                    expected = expected.replace("$marker${parts.after}\n", ": GitHub request failed: HTTP $status\n")
+                }
+            }
+        }
+    }
+    expected
+}

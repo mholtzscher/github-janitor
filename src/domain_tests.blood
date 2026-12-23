@@ -1,0 +1,84 @@
+namespace janitor.domain
+
+test "Visibility spellings" {
+    assert Visibility.Public.wire() == "public"
+    assert Visibility.parse("public") is .Some(.Public)
+    assert Visibility.Private.wire() == "private"
+    assert Visibility.parse("private") is .Some(.Private)
+    assert Visibility.parse("invalid") is .None
+}
+
+test "SquashTitle spellings" {
+    assert SquashTitle.PrTitle.wire() == "PR_TITLE"
+    assert SquashTitle.parse("PR_TITLE") is .Some(.PrTitle)
+    assert SquashTitle.CommitOrPrTitle.wire() == "COMMIT_OR_PR_TITLE"
+    assert SquashTitle.parse("COMMIT_OR_PR_TITLE") is .Some(.CommitOrPrTitle)
+    assert SquashTitle.parse("invalid") is .None
+}
+
+test "SquashMessage spellings" {
+    assert SquashMessage.PrBody.wire() == "PR_BODY"
+    assert SquashMessage.parse("PR_BODY") is .Some(.PrBody)
+    assert SquashMessage.CommitMessages.wire() == "COMMIT_MESSAGES"
+    assert SquashMessage.parse("COMMIT_MESSAGES") is .Some(.CommitMessages)
+    assert SquashMessage.Blank.wire() == "BLANK"
+    assert SquashMessage.parse("BLANK") is .Some(.Blank)
+    assert SquashMessage.parse("invalid") is .None
+}
+
+test "MergeTitle spellings" {
+    assert MergeTitle.PrTitle.wire() == "PR_TITLE"
+    assert MergeTitle.parse("PR_TITLE") is .Some(.PrTitle)
+    assert MergeTitle.MergeMessage.wire() == "MERGE_MESSAGE"
+    assert MergeTitle.parse("MERGE_MESSAGE") is .Some(.MergeMessage)
+    assert MergeTitle.parse("invalid") is .None
+}
+
+test "MergeMessage spellings" {
+    assert MergeMessage.PrBody.wire() == "PR_BODY"
+    assert MergeMessage.parse("PR_BODY") is .Some(.PrBody)
+    assert MergeMessage.PrTitle.wire() == "PR_TITLE"
+    assert MergeMessage.parse("PR_TITLE") is .Some(.PrTitle)
+    assert MergeMessage.Blank.wire() == "BLANK"
+    assert MergeMessage.parse("BLANK") is .Some(.Blank)
+    assert MergeMessage.parse("invalid") is .None
+}
+
+test "FlagKey spellings" {
+    assert FlagKey.AllowMergeCommit.name() == "allow_merge_commit"
+    assert FlagKey.AllowSquashMerge.name() == "allow_squash_merge"
+    assert FlagKey.AllowRebaseMerge.name() == "allow_rebase_merge"
+    assert FlagKey.DeleteBranchOnMerge.name() == "delete_branch_on_merge"
+    assert FlagKey.HasIssues.name() == "has_issues"
+    assert FlagKey.HasProjects.name() == "has_projects"
+    assert FlagKey.HasWiki.name() == "has_wiki"
+    assert FlagKey.HasDiscussions.name() == "has_discussions"
+    assert FlagKey.Archived.name() == "archived"
+    assert FlagKey.AllowUpdateBranch.name() == "allow_update_branch"
+    assert FlagKey.WebCommitSignoffRequired.name() == "web_commit_signoff_required"
+    assert FlagKey.AllowForking.name() == "allow_forking"
+    assert FlagKey.AllowAutoMerge.name() == "allow_auto_merge"
+}
+
+test "TextKey spellings" {
+    assert TextKey.Description.name() == "description"
+    assert TextKey.Homepage.name() == "homepage"
+    assert TextKey.DefaultBranch.name() == "default_branch"
+    assert TextKey.SquashMergeCommitTitle.name() == "squash_merge_commit_title"
+    assert TextKey.SquashMergeCommitMessage.name() == "squash_merge_commit_message"
+    assert TextKey.MergeCommitTitle.name() == "merge_commit_title"
+    assert TextKey.MergeCommitMessage.name() == "merge_commit_message"
+}
+
+test "explicit false and empty values differ from omission" {
+    let desired = Desired { archived: .Some(false), homepage: .Some("") }
+    assert desired.archived is .Some(false)
+    assert desired.homepage is .Some("")
+    assert desired.has_issues is .None
+    let snapshot = Snapshot {}
+    assert snapshot.fields.visibility == .Public
+    assert snapshot.fields.merge_commit_title == ""
+    let security = SecurityPlan {}
+    assert security.changes.is_empty()
+    assert security.toggles.is_empty()
+}
